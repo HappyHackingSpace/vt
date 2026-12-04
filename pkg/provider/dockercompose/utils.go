@@ -78,11 +78,22 @@ func loadComposeProject(template tmpl.Template) (*types.Project, error) {
 		serviceCopy.Labels["com.docker.compose.config-hash"] = name
 		serviceCopy.Labels["com.docker.compose.oneoff"] = "False"
 		serviceCopy.Labels["vt.template-id"] = template.ID
+		bindLoopback(serviceCopy.Ports)
 		updatedServices[name] = serviceCopy
 	}
 	project.Services = updatedServices
 
 	return project, nil
+}
+
+// bindLoopback keeps vulnerable labs off the LAN: a port without a host IP
+// would be published on all interfaces. An explicit host IP is left as is.
+func bindLoopback(ports []types.ServicePortConfig) {
+	for i := range ports {
+		if ports[i].HostIP == "" {
+			ports[i].HostIP = "127.0.0.1"
+		}
+	}
 }
 
 func runComposeUp(dockerCli command.Cli, project *types.Project) error {

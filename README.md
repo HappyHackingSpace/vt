@@ -33,6 +33,7 @@ Spin up vulnerable targets from your terminal 🎯
 - [Playbooks](#playbooks)
 - [What can you do with vt?](#what-can-you-do-with-vt)
 - [Documentation](#documentation)
+- [Architecture Blueprint](#architecture-blueprint)
 - [Star History](#star-history)
 - [Contributors](#contributors)
 - [Community](#community)
@@ -214,6 +215,40 @@ Playbooks are defined as YAML files in the `playbooks/` directory of the templat
 | 📦 | [Templates](https://github.com/HappyHackingSpace/vt-templates) | Browse all available templates |
 | 🤝 | [Contributing](./CONTRIBUTING.md) | Contribution guidelines |
 | 🐛 | [Issues](https://github.com/HappyHackingSpace/vt/issues) | Report bugs or request features |
+
+---
+
+## Architecture Blueprint
+
+### System Overview
+
+`vt` (module `github.com/happyhackingspace/vt`) is a single Go binary. `cmd/vt/main.go` wires it in this order: `app.DefaultConfig` → `logger.NewWithLevel` + `logger.SetGlobal` → `template.LoadRepo(cfg.TemplatesPath)` → `registry.NewProviders` → `app.NewApp` → `cli.New(application).Run`. The Cobra commands in `internal/cli` look up templates/playbooks loaded by `pkg/template` and hand them to a `pkg/provider.Provider` (today only `docker-compose`).
+
+### Subdirectories & System Boundaries
+
+- cmd: [./cmd/README.md](./cmd/README.md) - Executable entry point (`cmd/vt`, `package main`); wiring only, no business logic.
+- internal: [./internal/README.md](./internal/README.md) - Private packages: `app` (dependency container + `DefaultConfig`), `banner` (banner, `AppName`/`AppVersion`), `cli` (Cobra command tree), `file` (temp-file helpers, currently no importers), `logger` (zerolog factory + `SetGlobal`).
+- pkg: [./pkg/README.md](./pkg/README.md) - Public packages: `template` (load/validate templates and playbooks, clone/sync the templates repo) and `provider` (`Provider` interface, `registry`, `dockercompose` backend).
+
+### Global Invariants
+
+- Templates and playbooks are loaded once at startup (`template.LoadRepo`), before any command runs; any invalid template or playbook aborts startup via `log.Fatal`.
+- The provider map key must equal `Provider.Name()` and the provider key used in template `index.yaml` (`"docker-compose"`).
+- Compose project names always carry the `vt-` prefix (`pkg/provider/dockercompose/utils.go:vtProjectPrefix`); `List` only reports `vt-` stacks.
+- Dependency direction is mostly `cmd` → `internal` → `pkg`, with one exception: `pkg/provider/dockercompose/utils.go` imports `internal/app` and calls `app.DefaultConfig()`, so compose paths always use the default `TemplatesPath`, not `App.Config`. Provider implementations import `pkg/provider`, never the reverse.
+- Templates load in `main` before Cobra parses flags, so every invocation (including `--help`) needs a loadable templates repo.
+- `Config.StoragePath` (`$HOME/.vt-cli`) is defined in `internal/app` but has no readers in this repo.
+
+### Global Side Effects
+
+- Network + disk: if `$HOME/vt-templates` is missing, it is shallow-cloned from `https://github.com/HappyHackingSpace/vt-templates`; `vt template --update` force-pulls it, and `pkg/template/downloader.go` calls `os.RemoveAll(repoPath)` when the path exists but is not a git repo.
+- Local Docker daemon: `start` builds/pulls/creates/starts compose stacks; `stop` runs compose down with `Volumes: true` (volumes are deleted).
+- Process-global state: the zerolog global logger is replaced at startup and on every command (`PersistentPreRun`); `log.Fatal` exits the process.
+- stdout: banner, go-pretty tables, post-install instructions.
+
+### System Verification
+
+- Run: `make test` (`go test -v -race -coverprofile=coverage.out -covermode=atomic ./...`). Only `pkg/template` has `_test.go` files today.
 
 ---
 
