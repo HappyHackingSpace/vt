@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	tmpl "github.com/happyhackingspace/vt/pkg/template"
 	"github.com/stretchr/testify/assert"
@@ -34,6 +35,7 @@ func TestStopWithoutTemplate(t *testing.T) {
     image: `+image+`
     command: ["sleep", "3600"]
     stop_grace_period: 1s
+    labels: {vt.template-id: `+id+`}
     volumes: ["data:/data"]
 volumes:
   data:
@@ -66,6 +68,62 @@ volumes:
 	}
 
 	assert.Error(t, d.Stop(&tmpl.Template{ID: id}), "no containers")
+}
+
+// TestForeignProjectIsNotTouched checks that a Compose project that vt did not
+// start stays out of vt, also when its name looks like the name of a lab: it is
+// not listed, and neither start nor stop removes its containers.
+func TestForeignProjectIsNotTouched(t *testing.T) {
+	const id = "vt-foreign-test"
+	image := os.Getenv("VT_TEST_IMAGE")
+	if image == "" {
+		image = "busybox"
+	}
+	docker := func(args ...string) string {
+		t.Helper()
+		out, err := exec.Command("docker", args...).CombinedOutput()
+		require.NoError(t, err, string(out))
+		return strings.TrimSpace(string(out))
+	}
+
+	file := filepath.Join(t.TempDir(), "compose.yaml")
+	lab := `services:
+  web:
+    image: ` + image + `
+    command: ["sleep", "3600"]
+    stop_grace_period: 1s
+`
+	require.NoError(t, os.WriteFile(file, []byte(lab), 0o600))
+	docker("compose", "-p", id, "-f", file, "up", "-d")
+	t.Cleanup(func() { docker("compose", "-p", id, "-f", file, "down") })
+	containers := func() string {
+		return docker("ps", "-a", "--filter", "label=com.docker.compose.project="+id, "--format", "{{.ID}} {{.State}}")
+	}
+	before := containers()
+	require.NotEmpty(t, before)
+
+	d := NewDockerCompose()
+	deployments, err := d.List()
+	require.NoError(t, err)
+	for _, deployment := range deployments {
+		assert.NotEqual(t, id, deployment.TemplateID)
+	}
+
+	writeLab(t, id, lab)
+	assert.ErrorContains(t, d.Stop(&tmpl.Template{ID: id}), "not started by vt")
+	assert.ErrorContains(t, d.Start(&tmpl.Template{ID: id}), "not started by vt")
+	assert.Equal(t, before, containers())
+}
+
+// stopContainer stops a container and waits until Docker lists it as stopped:
+// "docker stop" can return a moment before the list, which Start reads, changes.
+func stopContainer(t *testing.T, id string) {
+	t.Helper()
+	require.NoError(t, exec.Command("docker", "stop", "-t", "1", id).Run())
+	require.Eventually(t, func() bool {
+		out, err := exec.Command("docker", "ps", "-q", "--filter", "id="+id).Output()
+		return err == nil && len(out) == 0
+	}, 10*time.Second, 20*time.Millisecond)
 }
 
 // writeLab writes a template with the given compose file under a temporary home
@@ -166,19 +224,19 @@ func TestStartReusesLocalState(t *testing.T) {
 	require.NoError(t, d.Start(template))
 	first := container()
 	docker("exec", first, "touch", "/progress")
-	docker("stop", "-t", "1", first)
+	stopContainer(t, first)
 
 	require.NoError(t, d.Start(template))
 	assert.Equal(t, first, container(), "same container")
 	docker("exec", first, "ls", "/progress")
 
 	docker("commit", first, localImage) // same tag, other image
-	docker("stop", "-t", "1", first)
+	stopContainer(t, first)
 	require.NoError(t, d.Start(template))
 	second := container()
 	assert.NotEqual(t, first, second, "new container after an image change")
 
-	docker("stop", "-t", "1", second)
+	stopContainer(t, second)
 	writeLab(t, id, compose("3601"))
 	require.NoError(t, d.Start(template))
 	assert.NotEqual(t, second, container(), "new container after a compose change")
@@ -218,7 +276,7 @@ func TestStartKeepsBuiltLab(t *testing.T) {
 
 	require.NoError(t, d.Start(template))
 	first := container()
-	require.NoError(t, exec.Command("docker", "stop", "-t", "1", first).Run())
+	stopContainer(t, first)
 
 	require.NoError(t, d.Start(template))
 	assert.Equal(t, first, container())

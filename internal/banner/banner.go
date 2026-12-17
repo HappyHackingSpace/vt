@@ -7,8 +7,11 @@ import (
 	"math"
 	"math/big"
 	mathrand "math/rand"
+	"os"
 	"sort"
 	"strings"
+
+	"github.com/happyhackingspace/vt/internal/logger"
 )
 
 // AppVersion is the application version, injected at build time via -ldflags.
@@ -389,7 +392,9 @@ func Banner() string {
 	return b.String()
 }
 
-// Print displays the banner to stdout.
+// Print writes the banner to stderr, and only when that is a terminal.
 func Print() {
-	fmt.Print(Banner())
+	if logger.IsTerminal(os.Stderr) {
+		fmt.Fprintln(os.Stderr, Banner())
+	}
 }

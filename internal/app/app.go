@@ -13,7 +13,6 @@ import (
 // Config holds application configuration.
 type Config struct {
 	TemplatesPath string
-	StoragePath   string
 	LogLevel      string
 }
 
@@ -25,18 +24,15 @@ type App struct {
 	Config    *Config
 }
 
-// DefaultConfig returns the default application configuration.
+// DefaultConfig returns the default application configuration. TemplatesPath is
+// empty when the home directory is unknown: loading the templates is then an
+// error, and the commands that need no template still work.
 func DefaultConfig() *Config {
-	homeDir, err := os.UserHomeDir()
-	if err != nil {
-		homeDir = "."
+	config := &Config{LogLevel: "info"}
+	if homeDir, err := os.UserHomeDir(); err == nil {
+		config.TemplatesPath = filepath.Join(homeDir, "vt-templates")
 	}
-
-	return &Config{
-		TemplatesPath: filepath.Join(homeDir, "vt-templates"),
-		StoragePath:   filepath.Join(homeDir, ".vt-cli"),
-		LogLevel:      "info",
-	}
+	return config
 }
 
 // NewApp creates a new App instance with the given dependencies. Templates and

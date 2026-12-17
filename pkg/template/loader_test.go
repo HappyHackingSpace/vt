@@ -2,8 +2,10 @@ package template
 
 import (
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -51,38 +53,38 @@ func TestIsTemplateDirectory(t *testing.T) {
 func TestLoadTemplatesFromCategoryNestedStructure(t *testing.T) {
 	tempDir := t.TempDir()
 
-	createTestTemplate(t, tempDir, "template-1")
+	createTestTemplate(t, tempDir, "vt-template-1")
 
 	subdir := filepath.Join(tempDir, "subdir")
 	assert.NoError(t, os.MkdirAll(subdir, 0750))
-	createTestTemplate(t, subdir, "template-2")
+	createTestTemplate(t, subdir, "vt-template-2")
 
 	nested := filepath.Join(subdir, "nested")
 	assert.NoError(t, os.MkdirAll(nested, 0750))
-	createTestTemplate(t, nested, "template-3")
+	createTestTemplate(t, nested, "vt-template-3")
 
 	templates, err := loadTemplatesFromCategory(tempDir, "test-category")
 	assert.NoError(t, err)
 	assert.Len(t, templates, 3)
-	assert.Contains(t, templates, "template-1")
-	assert.Contains(t, templates, "template-2")
-	assert.Contains(t, templates, "template-3")
+	assert.Contains(t, templates, "vt-template-1")
+	assert.Contains(t, templates, "vt-template-2")
+	assert.Contains(t, templates, "vt-template-3")
 }
 
 func TestLoadTemplatesFromCategorySkipsHiddenDirs(t *testing.T) {
 	tempDir := t.TempDir()
 
-	createTestTemplate(t, tempDir, "visible-template")
+	createTestTemplate(t, tempDir, "vt-visible-template")
 
 	hiddenDir := filepath.Join(tempDir, ".hidden")
 	assert.NoError(t, os.MkdirAll(hiddenDir, 0750))
-	createTestTemplate(t, hiddenDir, "hidden-template")
+	createTestTemplate(t, hiddenDir, "vt-hidden-template")
 
 	templates, err := loadTemplatesFromCategory(tempDir, "test-category")
 	assert.NoError(t, err)
 	assert.Len(t, templates, 1)
-	assert.Contains(t, templates, "visible-template")
-	assert.NotContains(t, templates, "hidden-template")
+	assert.Contains(t, templates, "vt-visible-template")
+	assert.NotContains(t, templates, "vt-hidden-template")
 }
 
 func TestLoadTemplatesFromCategoryMaxDepth(t *testing.T) {
@@ -176,22 +178,22 @@ func TestLoadRepo_TemplatesOnly(t *testing.T) {
 
 	category1 := filepath.Join(tempDir, "category1")
 	assert.NoError(t, os.MkdirAll(category1, 0750))
-	createTestTemplate(t, category1, "template-a")
+	createTestTemplate(t, category1, "vt-template-a")
 
 	category2 := filepath.Join(tempDir, "category2")
 	assert.NoError(t, os.MkdirAll(category2, 0750))
-	createTestTemplate(t, category2, "template-b")
+	createTestTemplate(t, category2, "vt-template-b")
 
 	subgroup := filepath.Join(category2, "subgroup")
 	assert.NoError(t, os.MkdirAll(subgroup, 0750))
-	createTestTemplate(t, subgroup, "template-c")
+	createTestTemplate(t, subgroup, "vt-template-c")
 
 	templates, playbooks, err := LoadRepo(tempDir)
 	assert.NoError(t, err)
 	assert.Len(t, templates, 3)
-	assert.Contains(t, templates, "template-a")
-	assert.Contains(t, templates, "template-b")
-	assert.Contains(t, templates, "template-c")
+	assert.Contains(t, templates, "vt-template-a")
+	assert.Contains(t, templates, "vt-template-b")
+	assert.Contains(t, templates, "vt-template-c")
 	assert.Empty(t, playbooks)
 }
 
@@ -200,11 +202,11 @@ func TestLoadRepo_WithPlaybooks(t *testing.T) {
 
 	category := filepath.Join(tempDir, "category1")
 	assert.NoError(t, os.MkdirAll(category, 0750))
-	createTestTemplate(t, category, "template-a")
-	createTestTemplate(t, category, "template-b")
+	createTestTemplate(t, category, "vt-template-a")
+	createTestTemplate(t, category, "vt-template-b")
 
 	pbDir := filepath.Join(tempDir, playbooksDirName)
-	createTestPlaybook(t, pbDir, "vt-pb-001", []string{"template-a", "template-b"})
+	createTestPlaybook(t, pbDir, "vt-pb-001", []string{"vt-template-a", "vt-template-b"})
 
 	templates, playbooks, err := LoadRepo(tempDir)
 	assert.NoError(t, err)
@@ -218,15 +220,63 @@ func TestLoadRepo_SkipsHiddenDirs(t *testing.T) {
 
 	visible := filepath.Join(tempDir, "visible")
 	assert.NoError(t, os.MkdirAll(visible, 0750))
-	createTestTemplate(t, visible, "visible-template")
+	createTestTemplate(t, visible, "vt-visible-template")
 
 	hidden := filepath.Join(tempDir, ".hidden")
 	assert.NoError(t, os.MkdirAll(hidden, 0750))
-	createTestTemplate(t, hidden, "hidden-template")
+	createTestTemplate(t, hidden, "vt-hidden-template")
 
 	templates, _, err := LoadRepo(tempDir)
 	assert.NoError(t, err)
 	assert.Len(t, templates, 1)
-	assert.Contains(t, templates, "visible-template")
-	assert.NotContains(t, templates, "hidden-template")
+	assert.Contains(t, templates, "vt-visible-template")
+	assert.NotContains(t, templates, "vt-hidden-template")
+}
+
+// TestTemplateIDIsProjectName checks the rule that keeps two labs apart: an ID
+// is used unchanged as the Compose project name, so it has the vt- prefix and
+// only the characters that Compose accepts.
+func TestTemplateIDIsProjectName(t *testing.T) {
+	for id, valid := range map[string]bool{
+		"vt-2025-29927": true, "vt-a_b": true, "vt-0": true,
+		"foo": false, "vt-": false, "vt--a": false, "vt-A": false, "vt-a.b": false, "vt-a/b": false, "VT-a": false,
+	} {
+		assert.Equal(t, valid, templateIDRegex.MatchString(id), id)
+	}
+}
+
+// TestLoadRepo_RejectsUntrustedContent checks what a template repository must
+// not do: send control characters to the terminal, where they can hide or fake
+// output, or point vt at a file outside the template directory.
+func TestLoadRepo_RejectsUntrustedContent(t *testing.T) {
+	repo := t.TempDir()
+	labs := filepath.Join(repo, "labs")
+	outside := filepath.Join(t.TempDir(), "outside")
+	createTestTemplate(t, labs, "vt-good")
+	createTestTemplate(t, outside, "vt-index-link")
+	createTestTemplate(t, labs, "vt-compose-link")
+	createTestTemplate(t, labs, "vt-escape")
+	createTestPlaybook(t, filepath.Join(repo, playbooksDirName), "vt-pb-1", []string{`"vt-good\e[2J"`})
+
+	assert.NoError(t, os.WriteFile(filepath.Join(labs, "vt-escape", "index.yaml"), []byte(`id: vt-escape
+info: {name: A, author: a, type: Lab, targets: [t], tags: [t]}
+providers: {docker-compose: {path: docker-compose.yaml}}
+post-install: ["\e[2Jfake"]
+`), 0600))
+	assert.NoError(t, os.Mkdir(filepath.Join(labs, "vt-empty"), 0750))
+	assert.NoError(t, os.WriteFile(filepath.Join(labs, "vt-empty", "index.yaml"), nil, 0600))
+
+	assert.NoError(t, os.Mkdir(filepath.Join(labs, "vt-index-link"), 0750))
+	assert.NoError(t, os.Symlink(filepath.Join(outside, "vt-index-link", "index.yaml"), filepath.Join(labs, "vt-index-link", "index.yaml")))
+
+	templates, playbooks, err := LoadRepo(repo)
+	assert.NoError(t, err)
+	assert.Equal(t, []string{"vt-compose-link", "vt-good"}, slices.Sorted(maps.Keys(templates)))
+	assert.Empty(t, playbooks)
+
+	compose := filepath.Join(outside, "docker-compose.yaml")
+	assert.NoError(t, os.WriteFile(compose, nil, 0600))
+	assert.NoError(t, os.Symlink(compose, filepath.Join(labs, "vt-compose-link", "docker-compose.yaml")))
+	_, _, err = GetDockerComposePath("vt-compose-link", repo)
+	assert.ErrorContains(t, err, "invalid docker-compose path")
 }

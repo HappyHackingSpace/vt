@@ -3,9 +3,11 @@ package template
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/jedib0t/go-pretty/v6/table"
@@ -58,7 +60,7 @@ func loadPlaybooksFromDir(pbDir string) (map[string]Playbook, error) {
 			err = errors.New("the id is already used")
 		}
 		if err != nil {
-			log.Warn().Err(err).Msgf("skipping playbook %s", entry.Name())
+			log.Warn().Err(err).Msgf("skipping playbook %q", entry.Name())
 			continue
 		}
 
@@ -77,14 +79,15 @@ func GetPlaybookByID(playbooks map[string]Playbook, id string) (*Playbook, error
 	return &pb, nil
 }
 
-// ListPlaybooks prints all available playbooks as a table.
+// ListPlaybooks prints all available playbooks as a table, sorted by ID.
 func ListPlaybooks(playbooks map[string]Playbook) {
 	t := table.NewWriter()
 	t.SetStyle(table.StyleDefault)
 	t.SetOutputMirror(os.Stdout)
 	t.AppendHeader(table.Row{"ID", "Name", "Author", "Templates"})
 
-	for _, pb := range playbooks {
+	for _, id := range slices.Sorted(maps.Keys(playbooks)) {
+		pb := playbooks[id]
 		t.AppendRow(table.Row{
 			pb.ID,
 			pb.Info.Name,

@@ -7,23 +7,23 @@ import (
 	"maps"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/happyhackingspace/vt/internal/app"
 	"github.com/happyhackingspace/vt/internal/banner"
 	"github.com/happyhackingspace/vt/internal/logger"
 	"github.com/rs/zerolog"
-	"github.com/rs/zerolog/log"
 	"github.com/spf13/cobra"
 )
 
-// logLevels defines the valid log levels supported by the application.
-var logLevels = map[string]bool{
-	zerolog.DebugLevel.String(): true,
-	zerolog.InfoLevel.String():  true,
-	zerolog.WarnLevel.String():  true,
-	zerolog.ErrorLevel.String(): true,
-	zerolog.FatalLevel.String(): true,
-	zerolog.PanicLevel.String(): true,
+// logLevels holds the valid values of --verbosity.
+var logLevels = []string{
+	zerolog.DebugLevel.String(),
+	zerolog.InfoLevel.String(),
+	zerolog.WarnLevel.String(),
+	zerolog.ErrorLevel.String(),
+	zerolog.FatalLevel.String(),
+	zerolog.PanicLevel.String(),
 }
 
 // CLI encapsulates the command-line interface with its dependencies.
@@ -43,35 +43,40 @@ func New(application *app.App) *CLI {
 
 // setupCommands initializes all CLI commands and their configurations.
 func (c *CLI) setupCommands() {
+	levels := strings.Join(logLevels, ", ")
+	// Help can run inside a command, and the banner must not appear twice.
+	printBanner := sync.OnceFunc(banner.Print)
+
 	c.rootCmd = &cobra.Command{
 		Use:     "vt",
 		Short:   "Create vulnerable environment",
 		Version: banner.AppVersion,
-		PersistentPreRun: func(cmd *cobra.Command, _ []string) {
-			banner.Print()
-			verbosityLevel, err := cmd.Flags().GetString("verbosity")
+		PersistentPreRunE: func(cmd *cobra.Command, _ []string) error {
+			printBanner()
+			level, err := cmd.Flags().GetString("verbosity")
 			if err != nil {
-				log.Fatal().Msgf("%v", err)
+				return err
 			}
-			logger.InitWithLevel(verbosityLevel)
+			if !slices.Contains(logLevels, level) {
+				return fmt.Errorf("invalid verbosity level %q, use one of: %s", level, levels)
+			}
+			logger.SetGlobal(logger.NewWithLevel(level))
 			// The arguments are valid here: an error from now on is not a usage error.
 			cmd.SilenceUsage = true
+			return nil
 		},
 		SilenceErrors: true,
 	}
 
-	// Custom help function that prints animated banner first
 	defaultHelp := c.rootCmd.HelpFunc()
 	c.rootCmd.SetHelpFunc(func(cmd *cobra.Command, args []string) {
-		banner.Print()
-		fmt.Println()
+		printBanner()
 		defaultHelp(cmd, args)
 	})
 
 	// Setup root flags
 	c.rootCmd.PersistentFlags().StringP("verbosity", "v", zerolog.InfoLevel.String(),
-		fmt.Sprintf("Set the verbosity level for logs (%s)",
-			strings.Join(slices.Collect(maps.Keys(logLevels)), ", ")))
+		fmt.Sprintf("Set the verbosity level for logs (%s)", levels))
 
 	// Register all subcommands
 	c.rootCmd.AddCommand(c.newStartCommand())
@@ -88,9 +93,9 @@ func (c *CLI) Run() error {
 	return c.rootCmd.Execute()
 }
 
-// providerNames returns a slice of registered provider names.
+// providerNames returns the names of the registered providers, sorted.
 func (c *CLI) providerNames() []string {
-	return slices.Collect(maps.Keys(c.app.Providers))
+	return slices.Sorted(maps.Keys(c.app.Providers))
 }
 
 // requireID rejects an empty --id before the command runs, so that a script

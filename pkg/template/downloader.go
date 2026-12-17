@@ -3,12 +3,14 @@ package template
 import (
 	"errors"
 	"fmt"
+	"net/url"
 	"os"
 
 	"github.com/go-git/go-git/v5"
 	"github.com/go-git/go-git/v5/config"
 	"github.com/go-git/go-git/v5/plumbing"
 	"github.com/go-git/go-git/v5/plumbing/object"
+	"github.com/rs/zerolog/log"
 )
 
 // upstreamRef records the remote HEAD of the last update.
@@ -33,6 +35,7 @@ func syncTemplatesRepo(repoPath string) error {
 
 	// Clone next to repoPath and move the result, so that an interrupted clone
 	// never looks like a complete templates repository.
+	log.Info().Msgf("cloning %s", TemplateRemoteRepository)
 	partial := repoPath + ".partial"
 	if err := os.RemoveAll(partial); err != nil {
 		return err
@@ -73,7 +76,14 @@ func updateTemplatesRepo(repo *git.Repository, repoPath string) error {
 		}
 	}
 
-	err = repo.Fetch(&git.FetchOptions{
+	// The origin can be a fork, so name the one that is used.
+	remote, err := repo.Remote("origin")
+	if err != nil {
+		return err
+	}
+	log.Info().Msgf("updating %s from %s", repoPath, withoutCredentials(remote.Config().URLs[0]))
+
+	err = remote.Fetch(&git.FetchOptions{
 		RemoteName: "origin",
 		RefSpecs: []config.RefSpec{
 			"+refs/heads/*:refs/remotes/origin/*",
@@ -112,6 +122,16 @@ func updateTemplatesRepo(repo *git.Repository, repoPath string) error {
 
 	// HardReset would delete untracked files, such as a template in development.
 	return worktree.Reset(&git.ResetOptions{Mode: git.MergeReset, Commit: upstream.Hash()})
+}
+
+// withoutCredentials removes the user part of a URL, which can hold a token.
+func withoutCredentials(address string) string {
+	u, err := url.Parse(address)
+	if err != nil {
+		return address // the git@host:path form, which holds no secret
+	}
+	u.User = nil
+	return u.String()
 }
 
 // hasAncestor reports whether ancestor is commit or one of its ancestors. A

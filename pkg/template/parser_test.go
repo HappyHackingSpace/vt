@@ -11,7 +11,7 @@ import (
 func TestLoadTemplate(t *testing.T) {
 	// create dummy content
 	templateContent := `
-id: example-template
+id: vt-example-template
 
 info:
   name: Vulnerable Target
@@ -35,7 +35,7 @@ providers:
     path: "docker-compose.yaml"
 `
 	// create temp dir
-	tempDir := filepath.Join(t.TempDir(), "example-template")
+	tempDir := filepath.Join(t.TempDir(), "vt-example-template")
 
 	err := os.Mkdir(tempDir, 0750)
 	assert.NoError(t, err)
@@ -45,7 +45,7 @@ providers:
 
 	tpl, err := loadTemplate(tempDir)
 	assert.NoError(t, err)
-	assert.Equal(t, "example-template", tpl.ID)
+	assert.Equal(t, "vt-example-template", tpl.ID)
 	assert.Equal(t, "Vulnerable Target", tpl.Info.Name)
 	assert.Equal(t, "hhsteam", tpl.Info.Author)
 	assert.Equal(t, 1, len(tpl.Info.References))

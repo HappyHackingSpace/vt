@@ -96,7 +96,7 @@ func (c *CLI) newPlaybookRunCommand() *cobra.Command {
 	}
 
 	cmd.Flags().String("id", "", "Specify a playbook ID to run")
-	cmd.Flags().StringP("provider", "p", "docker-compose",
+	cmd.Flags().StringP("provider", "p", tmpl.DockerComposeProvider,
 		fmt.Sprintf("Specify the provider (%s)", strings.Join(c.providerNames(), ", ")))
 
 	if err := cmd.MarkFlagRequired("id"); err != nil {
@@ -159,7 +159,7 @@ func (c *CLI) newPlaybookStopCommand() *cobra.Command {
 	}
 
 	cmd.Flags().String("id", "", "Specify a playbook ID to stop")
-	cmd.Flags().StringP("provider", "p", "docker-compose",
+	cmd.Flags().StringP("provider", "p", tmpl.DockerComposeProvider,
 		fmt.Sprintf("Specify the provider (%s)", strings.Join(c.providerNames(), ", ")))
 
 	if err := cmd.MarkFlagRequired("id"); err != nil {

@@ -5,6 +5,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/happyhackingspace/vt/internal/app"
@@ -89,6 +90,35 @@ func TestCommandsWithoutTemplates(t *testing.T) {
 	assert.ErrorContains(t, root.Execute(), "failed to load templates")
 }
 
+// TestVerbosityIsChecked checks that an unknown level is an error and does
+// not run the command with the default level.
+func TestVerbosityIsChecked(t *testing.T) {
+	for level, valid := range map[string]bool{"warn": true, "debug": true, "ps": false, "": false, "trace": false, "3": false} {
+		root := newRoot(t, &fakeProvider{})
+		root.SetArgs([]string{"list", "-v", level})
+		err := root.Execute()
+		if valid {
+			assert.NoError(t, err, level)
+		} else {
+			assert.ErrorContains(t, err, "debug, info, warn, error, fatal, panic", "%q", level)
+		}
+	}
+}
+
+// TestStdoutHoldsOnlyData checks that the banner and the logs do not mix with
+// the output of a command: "vt inspect --id x > file" must give a clean file.
+func TestStdoutHoldsOnlyData(t *testing.T) {
+	out := captureStdout(t, func() {
+		root := newRoot(t, &fakeProvider{})
+		root.SetArgs([]string{"playbook", "stop", "--id", "vt-pb-1"})
+		assert.NoError(t, root.Execute())
+		root.SetArgs([]string{"inspect", "--id", "vt-a"})
+		assert.NoError(t, root.Execute())
+	})
+	assert.True(t, strings.HasPrefix(out, "+--"), out)
+	assert.NotContains(t, out, "\x1b")
+}
+
 // TestCommandsReturnErrors checks that a command that fails, also in part,
 // returns an error: main turns it into exit code 1.
 func TestCommandsReturnErrors(t *testing.T) {
@@ -113,4 +143,25 @@ func TestCommandsReturnErrors(t *testing.T) {
 			assert.ErrorContains(t, root.Execute(), tt.want)
 		})
 	}
+}
+
+// TestNoHomeDirectory checks that vt never falls back to ./vt-templates when the
+// home directory is unknown: it stops before it reads or writes there.
+func TestNoHomeDirectory(t *testing.T) {
+	t.Chdir(t.TempDir())
+	t.Setenv("HOME", "")
+	fake := &fakeProvider{}
+
+	for _, args := range [][]string{{"list"}, {"template", "--update"}} {
+		root := newRootAt(app.DefaultConfig().TemplatesPath, fake)
+		root.SetArgs(args)
+		assert.ErrorContains(t, root.Execute(), "home directory", "%v", args)
+	}
+	entries, err := os.ReadDir(".")
+	require.NoError(t, err)
+	assert.Empty(t, entries)
+
+	root := newRootAt(app.DefaultConfig().TemplatesPath, fake)
+	root.SetArgs([]string{"stop", "--id", "vt-a"})
+	assert.NoError(t, root.Execute())
 }

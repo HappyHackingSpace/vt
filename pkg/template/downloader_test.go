@@ -1,6 +1,7 @@
 package template
 
 import (
+	"net/url"
 	"os"
 	"path/filepath"
 	"testing"
@@ -142,4 +143,14 @@ func TestSyncTemplatesCompletesInterruptedClone(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, want, head.Hash())
 	assert.FileExists(t, filepath.Join(clone, "a"))
+}
+
+func TestWithoutCredentials(t *testing.T) {
+	const address = "https://example.com/a/b"
+	withUser := &url.URL{Scheme: "https", Host: "example.com", Path: "/a/b", User: url.UserPassword("user", "value")}
+	assert.Equal(t, address, withoutCredentials(withUser.String()))
+
+	for _, unchanged := range []string{address, "git@example.com:a/b.git", "/srv/templates"} {
+		assert.Equal(t, unchanged, withoutCredentials(unchanged))
+	}
 }

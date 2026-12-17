@@ -8,9 +8,8 @@ import (
 
 // NewProviders creates and returns a map of all available providers.
 func NewProviders() map[string]provider.Provider {
-	return map[string]provider.Provider{
-		"docker-compose": dockercompose.NewDockerCompose(),
-	}
+	compose := dockercompose.NewDockerCompose()
+	return map[string]provider.Provider{compose.Name(): compose}
 }
 
 // GetProvider retrieves a provider by name from the given providers map.

@@ -93,21 +93,21 @@ func TestGetPlaybookByID(t *testing.T) {
 func TestLoadPlaybooksFromDir(t *testing.T) {
 	tempDir := t.TempDir()
 
-	createTestPlaybook(t, tempDir, "vt-pb-001", []string{"template-a", "template-b"})
-	createTestPlaybook(t, tempDir, "vt-pb-002", []string{"template-c"})
+	createTestPlaybook(t, tempDir, "vt-pb-001", []string{"vt-template-a", "vt-template-b"})
+	createTestPlaybook(t, tempDir, "vt-pb-002", []string{"vt-template-c"})
 
 	playbooks, err := loadPlaybooksFromDir(tempDir)
 	assert.NoError(t, err)
 	assert.Len(t, playbooks, 2)
 	assert.Contains(t, playbooks, "vt-pb-001")
 	assert.Contains(t, playbooks, "vt-pb-002")
-	assert.Equal(t, []string{"template-a", "template-b"}, playbooks["vt-pb-001"].Templates)
+	assert.Equal(t, []string{"vt-template-a", "vt-template-b"}, playbooks["vt-pb-001"].Templates)
 }
 
 func TestLoadPlaybooksFromDir_SkipsNonYAML(t *testing.T) {
 	tempDir := t.TempDir()
 
-	createTestPlaybook(t, tempDir, "vt-pb-001", []string{"template-a"})
+	createTestPlaybook(t, tempDir, "vt-pb-001", []string{"vt-template-a"})
 	assert.NoError(t, os.WriteFile(filepath.Join(tempDir, "readme.txt"), []byte("ignore me"), 0644))
 	assert.NoError(t, os.WriteFile(filepath.Join(tempDir, "notes.md"), []byte("ignore me"), 0644))
 
@@ -131,12 +131,12 @@ func TestLoadPlaybooksFromDir_IDFilenameMismatch(t *testing.T) {
 func TestLoadPlaybooksFromDir_DuplicateID(t *testing.T) {
 	tempDir := t.TempDir()
 
-	createTestPlaybook(t, tempDir, "vt-pb-001", []string{"template-a"})
+	createTestPlaybook(t, tempDir, "vt-pb-001", []string{"vt-template-a"})
 
 	content := "id: vt-pb-001\ninfo:\n  name: Duplicate\n  author: a\ntemplates:\n  - template-b\n"
 	assert.NoError(t, os.WriteFile(filepath.Join(tempDir, "vt-pb-001.yml"), []byte(content), 0644))
 
 	playbooks, err := loadPlaybooksFromDir(tempDir)
 	assert.NoError(t, err)
-	assert.Equal(t, []string{"template-a"}, playbooks["vt-pb-001"].Templates)
+	assert.Equal(t, []string{"vt-template-a"}, playbooks["vt-pb-001"].Templates)
 }
