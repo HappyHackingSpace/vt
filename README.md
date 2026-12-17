@@ -146,7 +146,7 @@ vt template --list --filter sqli
 vt list --filter dvwa --tags sqli,xss
 
 # Start DVWA (Damn Vulnerable Web App); the last lines show the address,
-# for example "127.0.0.1:32768 -> 80/tcp (web)"
+# for example "127.0.0.1:80 -> 80/tcp (<service>)"
 vt start --id vt-dvwa
 
 # Inspect a template — see CVE, CVSS, CWE, PoC, and remediation steps
@@ -201,7 +201,7 @@ vt playbook run --id vt-pb-1
 vt playbook stop --id vt-pb-1
 ```
 
-Playbooks are defined as YAML files in the `playbooks/` directory of the templates repository. Each playbook specifies an ordered list of template IDs. If one template fails to start, `vt` skips it, continues with the rest, and reports a summary of failures at the end.
+Playbooks are defined as YAML files in the `playbooks/` directory of the templates repository. Each playbook specifies an ordered list of template IDs. If one template fails to start, `vt` skips it, continues with the rest, reports a summary of failures at the end and exits with code 1.
 
 ---
 
@@ -232,28 +232,29 @@ Playbooks are defined as YAML files in the `playbooks/` directory of the templat
 
 ### System Overview
 
-`vt` (module `github.com/happyhackingspace/vt`) is a single Go binary. `cmd/vt/main.go` wires it in this order: `app.DefaultConfig` → `logger.NewWithLevel` + `logger.SetGlobal` → `template.LoadRepo(cfg.TemplatesPath)` → `registry.NewProviders` → `app.NewApp` → `cli.New(application).Run`. The Cobra commands in `internal/cli` look up templates/playbooks loaded by `pkg/template` and hand them to a `pkg/provider.Provider` (today only `docker-compose`).
+`vt` (module `github.com/happyhackingspace/vt`) is a single Go binary. `cmd/vt/main.go` wires it in this order: `app.DefaultConfig` → `logger.NewWithLevel` + `logger.SetGlobal` → `registry.NewProviders` → `app.NewApp` → `cli.New(application).Run`. The Cobra commands in `internal/cli` that need a template call `App.LoadTemplates`, look up the template or playbook and hand them to a `pkg/provider.Provider` (today only `docker-compose`).
 
 ### Subdirectories & System Boundaries
 
 - cmd: [./cmd/README.md](./cmd/README.md) - Executable entry point (`cmd/vt`, `package main`); wiring only, no business logic.
-- internal: [./internal/README.md](./internal/README.md) - Private packages: `app` (dependency container + `DefaultConfig`), `banner` (banner, `AppName`/`AppVersion`), `cli` (Cobra command tree), `file` (temp-file helpers, currently no importers), `logger` (zerolog factory + `SetGlobal`).
+- internal: [./internal/README.md](./internal/README.md) - Private packages: `app` (dependency container + `DefaultConfig`), `banner` (banner, `AppVersion`), `cli` (Cobra command tree), `logger` (zerolog factory + `SetGlobal`).
 - pkg: [./pkg/README.md](./pkg/README.md) - Public packages: `template` (load/validate templates and playbooks, clone/sync the templates repo) and `provider` (`Provider` interface, `registry`, `dockercompose` backend).
 
 ### Global Invariants
 
-- Templates and playbooks are loaded once at startup (`template.LoadRepo`), before any command runs; any invalid template or playbook aborts startup via `log.Fatal`.
+- Only the commands that need a template load the templates repository (`App.LoadTemplates`). `stop`, `ps`, `--help` and `--version` work without it.
+- An invalid template or playbook is skipped with a warning. When two templates share an ID, the first one found is used.
+- A command that fails, also in part, returns an error, and `main` exits with code 1.
 - The provider map key must equal `Provider.Name()` and the provider key used in template `index.yaml` (`"docker-compose"`).
 - Compose project names always carry the `vt-` prefix (`pkg/provider/dockercompose/utils.go:vtProjectPrefix`); `List` only reports `vt-` stacks.
 - Dependency direction is mostly `cmd` → `internal` → `pkg`, with one exception: `pkg/provider/dockercompose/utils.go` imports `internal/app` and calls `app.DefaultConfig()`, so compose paths always use the default `TemplatesPath`, not `App.Config`. Provider implementations import `pkg/provider`, never the reverse.
-- Templates load in `main` before Cobra parses flags, so every invocation (including `--help`) needs a loadable templates repo.
 - `Config.StoragePath` (`$HOME/.vt-cli`) is defined in `internal/app` but has no readers in this repo.
 
 ### Global Side Effects
 
-- Network + disk: if `$HOME/vt-templates` is missing, it is shallow-cloned from `https://github.com/HappyHackingSpace/vt-templates`; `vt template --update` force-pulls it, and `pkg/template/downloader.go` calls `os.RemoveAll(repoPath)` when the path exists but is not a git repo.
-- Local Docker daemon: `start` builds/pulls/creates/starts compose stacks and binds published ports without a host IP to `127.0.0.1`; `stop` finds the stack by project name, without loading the template, and runs compose down with `Volumes: true` (volumes are deleted, also for a stack whose containers exited).
-- Process-global state: the zerolog global logger is replaced at startup and on every command (`PersistentPreRun`); `log.Fatal` exits the process.
+- Network + disk: if `$HOME/vt-templates` is missing, it is shallow-cloned from `https://github.com/HappyHackingSpace/vt-templates`; `vt template --update` moves it to the remote HEAD and keeps untracked files. The update stops with an error and changes no file when the path is not a git repository, has uncommitted changes, or has local commits. A clone is prepared in `$HOME/vt-templates.partial` and then renamed.
+- Local Docker daemon: `start` builds images, pulls the ones that are missing locally, creates and starts compose stacks, keeps a stopped container whose configuration did not change, and binds published ports without a host IP to `127.0.0.1`; `stop` finds the stack by project name, without loading the template, and runs compose down with `Volumes: true` (volumes are deleted, also for a stack whose containers exited).
+- Process-global state: the zerolog global logger is replaced at startup and on every command (`PersistentPreRun`); `log.Fatal` in `main` exits the process.
 - stdout: banner, go-pretty tables, post-install instructions.
 
 ### System Verification
