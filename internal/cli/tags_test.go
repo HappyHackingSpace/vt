@@ -1,0 +1,155 @@
+package cli
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"testing"
+
+	"github.com/happyhackingspace/vt/pkg/provider"
+	"github.com/spf13/cobra"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+// newTaggedRoot returns the command tree on top of fake and a templates
+// repository with three templates that share some tags.
+func newTaggedRoot(t *testing.T, fake *fakeProvider) *cobra.Command {
+	t.Helper()
+	repo := t.TempDir()
+	for id, tags := range map[string]string{"vt-a": "sqli, web", "vt-b": "XSS, web", "vt-c": "nosql"} {
+		dir := filepath.Join(repo, "labs", id)
+		require.NoError(t, os.MkdirAll(dir, 0o750))
+		require.NoError(t, os.WriteFile(filepath.Join(dir, "index.yaml"), fmt.Appendf(nil, `id: %s
+info: {name: A, author: a, type: Lab, targets: [t], tags: [%s]}
+providers: {docker-compose: {path: docker-compose.yaml}}
+`, id, tags), 0o600))
+	}
+	return newRootAt(repo, fake)
+}
+
+func deployed(status string, ids ...string) []provider.ListDeployment {
+	var deployments []provider.ListDeployment
+	for _, id := range ids {
+		deployments = append(deployments, provider.ListDeployment{TemplateID: id, Status: status})
+	}
+	return deployments
+}
+
+// TestStartByTags checks which labs a tag starts. A tag must match as a whole,
+// because each extra match is a vulnerable lab that nobody asked for, and more
+// than one lab needs --yes.
+func TestStartByTags(t *testing.T) {
+	for name, tt := range map[string]struct {
+		args        []string
+		deployments []provider.ListDeployment
+		started     []string
+		err         string
+	}{
+		"one match":          {args: []string{"sqli"}, started: []string{"vt-a"}},
+		"case and spaces":    {args: []string{" xss ,"}, started: []string{"vt-b"}},
+		"part of a tag":      {args: []string{"sql"}, err: "no template has the tag sql"},
+		"many without --yes": {args: []string{"web"}, err: "2 templates match (vt-a, vt-b): add --yes"},
+		"many in ID order":   {args: []string{"xss,nosql,sqli", "--yes"}, started: []string{"vt-a", "vt-b", "vt-c"}},
+		"running is skipped": {args: []string{"web"}, deployments: deployed("running", "vt-a"), started: []string{"vt-b"}},
+		"exited is started":  {args: []string{"sqli"}, deployments: deployed("exited", "vt-a"), started: []string{"vt-a"}},
+		"all running":        {args: []string{"web"}, deployments: deployed("running", "vt-a", "vt-b")},
+	} {
+		t.Run(name, func(t *testing.T) {
+			fake := &fakeProvider{deployments: tt.deployments}
+			root := newTaggedRoot(t, fake)
+			root.SetArgs(append([]string{"start", "--tags"}, tt.args...))
+			err := root.Execute()
+			if tt.err == "" {
+				assert.NoError(t, err)
+			} else {
+				assert.ErrorContains(t, err, tt.err)
+			}
+			assert.Equal(t, tt.started, fake.started)
+		})
+	}
+}
+
+// TestStopByTags checks that a tag stops only deployed labs: stop deletes
+// volumes, so it also needs --yes for more than one.
+func TestStopByTags(t *testing.T) {
+	for name, tt := range map[string]struct {
+		args        []string
+		deployments []provider.ListDeployment
+		stopped     []string
+		err         string
+	}{
+		"only the deployed":  {args: []string{"web"}, deployments: deployed("running", "vt-b", "vt-c"), stopped: []string{"vt-b"}},
+		"also the exited":    {args: []string{"web"}, deployments: deployed("exited", "vt-a"), stopped: []string{"vt-a"}},
+		"nothing deployed":   {args: []string{"web"}, err: "no deployment has the tag web"},
+		"many without --yes": {args: []string{"web"}, deployments: deployed("running", "vt-b", "vt-a"), err: "2 templates match (vt-a, vt-b): add --yes"},
+		"many":               {args: []string{"web", "--yes"}, deployments: deployed("running", "vt-b", "vt-a"), stopped: []string{"vt-a", "vt-b"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			fake := &fakeProvider{deployments: tt.deployments}
+			root := newTaggedRoot(t, fake)
+			root.SetArgs(append([]string{"stop", "--tags"}, tt.args...))
+			err := root.Execute()
+			if tt.err == "" {
+				assert.NoError(t, err)
+			} else {
+				assert.ErrorContains(t, err, tt.err)
+			}
+			assert.Equal(t, tt.stopped, fake.stopped)
+		})
+	}
+}
+
+// TestTagsContinueAfterFailure checks that one broken lab does not block the
+// others, that the command still fails, and that Ctrl-C ends the whole run.
+func TestTagsContinueAfterFailure(t *testing.T) {
+	broken := errors.New("broken")
+	fake := &fakeProvider{startErr: broken, stopErr: broken, deployments: deployed("exited", "vt-a", "vt-b")}
+	for _, command := range []string{"start", "stop"} {
+		root := newTaggedRoot(t, fake)
+		root.SetArgs([]string{command, "--tags", "web", "--yes"})
+		assert.ErrorContains(t, root.Execute(), "failed templates: vt-a, vt-b", command)
+	}
+	assert.Equal(t, []string{"vt-a", "vt-b"}, fake.started)
+	assert.Equal(t, []string{"vt-a", "vt-b"}, fake.stopped)
+
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	fake = &fakeProvider{onStart: cancel, startErr: context.Canceled}
+	root := newTaggedRoot(t, fake)
+	root.SetArgs([]string{"start", "--tags", "web", "--yes"})
+	assert.ErrorIs(t, root.ExecuteContext(ctx), context.Canceled)
+	assert.Equal(t, []string{"vt-a"}, fake.started)
+}
+
+// TestTargetFlags checks that start and stop need exactly one of --id and
+// --tags, and that an empty value never means "all".
+func TestTargetFlags(t *testing.T) {
+	for _, command := range []string{"start", "stop"} {
+		for want, args := range map[string][]string{
+			"[id tags] is required":      nil,
+			"none of the others can be":  {"--id", "vt-a", "--tags", "web"},
+			`--tags "" contains no tag`:  {"--tags", ""},
+			`--tags "," contains no tag`: {"--tags", ",", "--yes"},
+			"--id is empty":              {"--id", " "},
+		} {
+			fake := &fakeProvider{deployments: deployed("running", "vt-a")}
+			root := newTaggedRoot(t, fake)
+			root.SetArgs(append([]string{command}, args...))
+			assert.ErrorContains(t, root.Execute(), want, "%s %v", command, args)
+			assert.Empty(t, append(fake.started, fake.stopped...))
+		}
+	}
+}
+
+// TestPlaybookRunPrintsAddresses checks that a playbook reports each lab like
+// start does.
+func TestPlaybookRunPrintsAddresses(t *testing.T) {
+	address := "127.0.0.1:8080 -> 80/tcp (web)"
+	root := newRoot(t, &fakeProvider{deployments: []provider.ListDeployment{{TemplateID: "vt-a", Addresses: []string{address}}}})
+	root.SetArgs([]string{"playbook", "run", "--id", "vt-pb-1"})
+	out := captureStdout(t, func() { assert.ErrorContains(t, root.Execute(), "failed templates: vt-missing") })
+	assert.Contains(t, out, address)
+}

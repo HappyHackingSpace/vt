@@ -2,8 +2,10 @@ package cli
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
+	"github.com/happyhackingspace/vt/pkg/provider"
 	tmpl "github.com/happyhackingspace/vt/pkg/template"
 	"github.com/rs/zerolog/log"
 	"github.com/spf13/cobra"
@@ -14,8 +16,8 @@ func (c *CLI) newStopCommand() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:     "stop",
 		Args:    cobra.NoArgs,
-		PreRunE: requireID,
-		Short:   "Stop vulnerable environment by template id and provider",
+		PreRunE: requireTarget,
+		Short:   "Stop vulnerable environments by template ID or tags",
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			providerName, err := cmd.Flags().GetString("provider")
 			if err != nil {
@@ -27,20 +29,29 @@ func (c *CLI) newStopCommand() *cobra.Command {
 				return err
 			}
 
-			provider, ok := c.app.GetProvider(providerName)
+			prov, ok := c.app.GetProvider(providerName)
 			if !ok {
 				return fmt.Errorf("provider %s not found", providerName)
 			}
 
 			// Stop needs only the ID: a lab must stay stoppable after its
 			// template is deleted or changed.
-			err = provider.Stop(cmd.Context(), &tmpl.Template{ID: templateID})
+			stop := func(id string) error {
+				if err := prov.Stop(cmd.Context(), &tmpl.Template{ID: id}); err != nil {
+					return err
+				}
+				log.Info().Msgf("%s template stopped on %s", id, providerName)
+				return nil
+			}
+			if templateID != "" {
+				return stop(templateID)
+			}
+
+			ids, err := c.idsToStop(cmd, prov)
 			if err != nil {
 				return err
 			}
-
-			log.Info().Msgf("%s template stopped on %s", templateID, providerName)
-			return nil
+			return forEachTemplate(cmd.Context(), "stop", ids, stop)
 		},
 	}
 
@@ -48,12 +59,33 @@ func (c *CLI) newStopCommand() *cobra.Command {
 		fmt.Sprintf("Specify the provider for building a vulnerable environment (%s)",
 			strings.Join(c.providerNames(), ", ")))
 
-	cmd.Flags().String("id", "",
-		"Specify a template ID for targeted vulnerable environment")
-
-	if err := cmd.MarkFlagRequired("id"); err != nil {
-		log.Fatal().Msgf("%v", err)
-	}
+	addTargetFlags(cmd)
 
 	return cmd
+}
+
+// idsToStop returns the deployed templates that have one of the --tags, sorted
+// by ID.
+func (c *CLI) idsToStop(cmd *cobra.Command, prov provider.Provider) ([]string, error) {
+	tags, err := targetTags(cmd)
+	if err != nil {
+		return nil, err
+	}
+	// Only a template knows its tags.
+	if err := c.app.LoadTemplates(cmd.Context()); err != nil {
+		return nil, err
+	}
+	deployments, err := prov.List(cmd.Context())
+	if err != nil {
+		return nil, err
+	}
+	ids := slices.DeleteFunc(templateIDs(tmpl.GetFiltered(c.app.Templates, "", tags)), func(id string) bool {
+		return !slices.ContainsFunc(deployments, func(d provider.ListDeployment) bool {
+			return d.TemplateID == id
+		})
+	})
+	if len(ids) == 0 {
+		return nil, fmt.Errorf("no deployment has the tag %s", strings.Join(tags, " or "))
+	}
+	return ids, confirmMany(cmd, ids)
 }

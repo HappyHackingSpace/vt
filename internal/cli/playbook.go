@@ -46,7 +46,7 @@ func (c *CLI) newPlaybookRunCommand() *cobra.Command {
 				return err
 			}
 
-			provider, ok := c.app.GetProvider(providerName)
+			prov, ok := c.app.GetProvider(providerName)
 			if !ok {
 				return fmt.Errorf("provider %s not found", providerName)
 			}
@@ -62,36 +62,11 @@ func (c *CLI) newPlaybookRunCommand() *cobra.Command {
 
 			log.Info().Msgf("running playbook '%s' [%s] (%d templates)", pb.Info.Name, pb.ID, len(pb.Templates))
 
-			var failed []string
-			for _, templateID := range pb.Templates {
-				if err := cmd.Context().Err(); err != nil {
-					return err
-				}
-
-				template, err := tmpl.GetByID(c.app.Templates, templateID)
-				if err != nil {
-					log.Error().Msgf("skipping '%s': %v", templateID, err)
-					failed = append(failed, templateID)
-					continue
-				}
-
-				log.Info().Msgf("starting template '%s'", templateID)
-				if err := provider.Start(cmd.Context(), template); err != nil {
-					log.Error().Msgf("failed to start '%s': %v", templateID, err)
-					failed = append(failed, templateID)
-					continue
-				}
-
-				if len(template.PostInstall) > 0 {
-					log.Info().Msgf("post-install instructions for '%s':", templateID)
-					for _, instruction := range template.PostInstall {
-						fmt.Printf("  %s\n", instruction)
-					}
-				}
-			}
-
-			if len(failed) > 0 {
-				return fmt.Errorf("playbook finished with errors, failed templates: %s", strings.Join(failed, ", "))
+			err = forEachTemplate(cmd.Context(), "start", pb.Templates, func(id string) error {
+				return c.startTemplate(cmd.Context(), prov, id)
+			})
+			if err != nil {
+				return err
 			}
 
 			log.Info().Msgf("playbook '%s' completed successfully", pb.Info.Name)
@@ -128,7 +103,7 @@ func (c *CLI) newPlaybookStopCommand() *cobra.Command {
 				return err
 			}
 
-			provider, ok := c.app.GetProvider(providerName)
+			prov, ok := c.app.GetProvider(providerName)
 			if !ok {
 				return fmt.Errorf("provider %s not found", providerName)
 			}
@@ -144,21 +119,11 @@ func (c *CLI) newPlaybookStopCommand() *cobra.Command {
 
 			log.Info().Msgf("stopping playbook '%s' [%s] (%d templates)", pb.Info.Name, pb.ID, len(pb.Templates))
 
-			var failed []string
-			for _, templateID := range pb.Templates {
-				if err := cmd.Context().Err(); err != nil {
-					return err
-				}
-
-				log.Info().Msgf("stopping template '%s'", templateID)
-				if err := provider.Stop(cmd.Context(), &tmpl.Template{ID: templateID}); err != nil {
-					log.Error().Msgf("failed to stop '%s': %v", templateID, err)
-					failed = append(failed, templateID)
-				}
-			}
-
-			if len(failed) > 0 {
-				return fmt.Errorf("playbook stop finished with errors, failed templates: %s", strings.Join(failed, ", "))
+			err = forEachTemplate(cmd.Context(), "stop", pb.Templates, func(id string) error {
+				return prov.Stop(cmd.Context(), &tmpl.Template{ID: id})
+			})
+			if err != nil {
+				return err
 			}
 
 			log.Info().Msgf("playbook '%s' stopped successfully", pb.Info.Name)
