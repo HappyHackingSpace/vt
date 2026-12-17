@@ -2,8 +2,10 @@ package template
 
 import (
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -241,4 +243,40 @@ func TestTemplateIDIsProjectName(t *testing.T) {
 	} {
 		assert.Equal(t, valid, templateIDRegex.MatchString(id), id)
 	}
+}
+
+// TestLoadRepo_RejectsUntrustedContent checks what a template repository must
+// not do: send control characters to the terminal, where they can hide or fake
+// output, or point vt at a file outside the template directory.
+func TestLoadRepo_RejectsUntrustedContent(t *testing.T) {
+	repo := t.TempDir()
+	labs := filepath.Join(repo, "labs")
+	outside := filepath.Join(t.TempDir(), "outside")
+	createTestTemplate(t, labs, "vt-good")
+	createTestTemplate(t, outside, "vt-index-link")
+	createTestTemplate(t, labs, "vt-compose-link")
+	createTestTemplate(t, labs, "vt-escape")
+	createTestPlaybook(t, filepath.Join(repo, playbooksDirName), "vt-pb-1", []string{`"vt-good\e[2J"`})
+
+	assert.NoError(t, os.WriteFile(filepath.Join(labs, "vt-escape", "index.yaml"), []byte(`id: vt-escape
+info: {name: A, author: a, type: Lab, targets: [t], tags: [t]}
+providers: {docker-compose: {path: docker-compose.yaml}}
+post-install: ["\e[2Jfake"]
+`), 0600))
+	assert.NoError(t, os.Mkdir(filepath.Join(labs, "vt-empty"), 0750))
+	assert.NoError(t, os.WriteFile(filepath.Join(labs, "vt-empty", "index.yaml"), nil, 0600))
+
+	assert.NoError(t, os.Mkdir(filepath.Join(labs, "vt-index-link"), 0750))
+	assert.NoError(t, os.Symlink(filepath.Join(outside, "vt-index-link", "index.yaml"), filepath.Join(labs, "vt-index-link", "index.yaml")))
+
+	templates, playbooks, err := LoadRepo(repo)
+	assert.NoError(t, err)
+	assert.Equal(t, []string{"vt-compose-link", "vt-good"}, slices.Sorted(maps.Keys(templates)))
+	assert.Empty(t, playbooks)
+
+	compose := filepath.Join(outside, "docker-compose.yaml")
+	assert.NoError(t, os.WriteFile(compose, nil, 0600))
+	assert.NoError(t, os.Symlink(compose, filepath.Join(labs, "vt-compose-link", "docker-compose.yaml")))
+	_, _, err = GetDockerComposePath("vt-compose-link", repo)
+	assert.ErrorContains(t, err, "invalid docker-compose path")
 }

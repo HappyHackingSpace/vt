@@ -4,19 +4,17 @@ package template
 import (
 	"fmt"
 	"os"
-	"path"
+	"path/filepath"
+	"strings"
+	"unicode"
 
 	yaml "gopkg.in/yaml.v3"
 )
 
 // loadTemplate loads a template from the specified directory by reading its index.yaml file.
-func loadTemplate(filepath string) (Template, error) {
+func loadTemplate(dir string) (Template, error) {
 	var template Template
-	file, err := os.ReadFile(path.Join(filepath, "index.yaml")) // #nosec: G304
-	if err != nil {
-		return template, err
-	}
-	if err = yaml.Unmarshal(file, &template); err != nil {
+	if err := readYAML(dir, "index.yaml", &template); err != nil {
 		return template, err
 	}
 	return template, template.Validate()
@@ -25,12 +23,47 @@ func loadTemplate(filepath string) (Template, error) {
 // loadPlaybookFromFile parses and validates a single playbook YAML file.
 func loadPlaybookFromFile(filePath string) (Playbook, error) {
 	var pb Playbook
-	data, err := os.ReadFile(filePath) // #nosec: G304
-	if err != nil {
-		return pb, fmt.Errorf("failed to read playbook file: %w", err)
-	}
-	if err := yaml.Unmarshal(data, &pb); err != nil {
-		return pb, fmt.Errorf("failed to parse playbook file: %w", err)
+	if err := readYAML(filepath.Dir(filePath), filepath.Base(filePath), &pb); err != nil {
+		return pb, err
 	}
 	return pb, pb.Validate()
+}
+
+// readYAML decodes the file name in dir into out. The file comes from a remote
+// repository, so it must not be a link that leaves dir, and no text in it may
+// hold a control character: vt prints the text to the terminal.
+func readYAML(dir, name string, out any) error {
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return err
+	}
+	defer root.Close() //nolint:errcheck
+
+	data, err := root.ReadFile(name)
+	if err != nil {
+		return err
+	}
+
+	var document yaml.Node
+	if err := yaml.Unmarshal(data, &document); err != nil {
+		return err
+	}
+	if line := controlCharacterLine(&document); line > 0 {
+		return fmt.Errorf("line %d holds a control character", line)
+	}
+	return document.Decode(out)
+}
+
+// controlCharacterLine returns the line of the first text in node that holds a
+// control character other than a tab or a line break, and 0 when there is none.
+func controlCharacterLine(node *yaml.Node) int {
+	if strings.ContainsFunc(node.Value, func(r rune) bool { return unicode.IsControl(r) && r != '\n' && r != '\t' }) {
+		return node.Line
+	}
+	for _, child := range node.Content {
+		if line := controlCharacterLine(child); line > 0 {
+			return line
+		}
+	}
+	return 0
 }

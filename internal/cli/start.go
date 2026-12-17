@@ -82,7 +82,7 @@ func (c *CLI) newStartCommand() *cobra.Command {
 		},
 	}
 
-	cmd.Flags().StringP("provider", "p", "docker-compose",
+	cmd.Flags().StringP("provider", "p", tmpl.DockerComposeProvider,
 		fmt.Sprintf("Specify the provider for building a vulnerable environment (%s)",
 			strings.Join(c.providerNames(), ", ")))
 

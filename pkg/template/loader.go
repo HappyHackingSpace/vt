@@ -16,12 +16,21 @@ const TemplateRemoteRepository string = "https://github.com/HappyHackingSpace/vt
 // maxScanDepth limits recursive directory scanning to prevent infinite loops from circular symlinks.
 const maxScanDepth = 10
 
+// DockerComposeProvider is the name of the Docker Compose provider, also in the
+// providers field of a template.
+const DockerComposeProvider = "docker-compose"
+
+var errNoPath = errors.New("the path of the templates is unknown: cannot find the home directory")
+
 // LoadRepo loads all templates and playbooks from the given repository path in a
 // single directory scan. Clones the repo first if it doesn't exist locally.
 //
 // An invalid template or playbook is logged as a warning and left out, so that
 // it does not block the others. When two share an ID, the first one found is kept.
 func LoadRepo(repoPath string) (map[string]Template, map[string]Playbook, error) {
+	if repoPath == "" {
+		return nil, nil, errNoPath
+	}
 	if _, err := os.Stat(repoPath); os.IsNotExist(err) {
 		log.Info().Msg("Fetching templates for the first time")
 		if err := syncTemplatesRepo(repoPath); err != nil {
@@ -73,7 +82,9 @@ func LoadRepo(repoPath string) (map[string]Template, map[string]Playbook, error)
 
 // SyncTemplates downloads or updates all templates from the remote repository.
 func SyncTemplates(repoPath string) error {
-	log.Info().Msgf("cloning %s", TemplateRemoteRepository)
+	if repoPath == "" {
+		return errNoPath
+	}
 	if err := syncTemplatesRepo(repoPath); err != nil {
 		return fmt.Errorf("failed to sync templates: %w", err)
 	}
@@ -113,21 +124,13 @@ func GetDockerComposePath(templateID, repoPath string) (composePath string, work
 			continue
 		}
 
-		providerConfig, exists := tmpl.Providers["docker-compose"]
+		providerConfig, exists := tmpl.Providers[DockerComposeProvider]
 		if !exists {
 			return "", "", fmt.Errorf("template %q missing docker-compose provider configuration", templateID)
 		}
-		if providerConfig.Path == "" {
-			return "", "", fmt.Errorf("template %q docker-compose.path is empty", templateID)
-		}
-
-		if filepath.IsAbs(providerConfig.Path) {
-			return providerConfig.Path, filepath.Dir(providerConfig.Path), nil
-		}
-
 		composePath = filepath.Join(templateDir, providerConfig.Path)
-		if _, statErr := os.Stat(composePath); statErr != nil {
-			return "", "", fmt.Errorf("template %q has invalid docker-compose path %q: %w", templateID, composePath, statErr)
+		if err := checkInside(templateDir, providerConfig.Path); err != nil {
+			return "", "", fmt.Errorf("template %q has invalid docker-compose path %q: %w", templateID, composePath, err)
 		}
 
 		return composePath, filepath.Dir(composePath), nil
@@ -178,7 +181,7 @@ func loadTemplatesFromCategory(categoryPath, categoryName string) (map[string]Te
 				err = errors.New("the id is already used")
 			}
 			if err != nil {
-				log.Warn().Err(err).Msgf("skipping template %s", path)
+				log.Warn().Err(err).Msgf("skipping template %q", path)
 				return filepath.SkipDir
 			}
 			templates[tmpl.ID] = tmpl
@@ -236,6 +239,19 @@ func findTemplateInCategory(categoryPath, templateID string) (string, error) {
 	})
 
 	return foundPath, err
+}
+
+// checkInside returns an error when name does not exist in dir, or is a link that
+// leaves dir.
+func checkInside(dir, name string) error {
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return err
+	}
+	defer root.Close() //nolint:errcheck
+
+	_, err = root.Stat(name)
+	return err
 }
 
 // isTemplateDirectory reports whether a directory contains an index.yaml file.

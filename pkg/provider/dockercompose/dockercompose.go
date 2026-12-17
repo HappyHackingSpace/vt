@@ -23,7 +23,7 @@ func NewDockerCompose() *DockerCompose {
 
 // Name returns the provider name.
 func (d *DockerCompose) Name() string {
-	return "docker-compose"
+	return tmpl.DockerComposeProvider
 }
 
 // Start launches the vulnerable target environment using Docker Compose.

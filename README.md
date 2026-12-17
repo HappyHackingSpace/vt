@@ -12,7 +12,7 @@
 Spin up vulnerable targets from your terminal 🎯
 
 [![Go Version](https://img.shields.io/github/go-mod/go-version/HappyHackingSpace/vt?style=flat-square)](https://go.dev/)
-[![License](https://img.shields.io/github/license/HappyHackingSpace/vt?style=flat-square)](LICENSE)
+[![License](https://img.shields.io/github/license/HappyHackingSpace/vt?style=flat-square)](LICENSE.md)
 [![Release](https://img.shields.io/github/v/release/HappyHackingSpace/vt?style=flat-square)](https://github.com/HappyHackingSpace/vt/releases)
 [![Discord](https://img.shields.io/badge/Discord-Join-7289DA?style=flat-square&logo=discord&logoColor=white)](https://discord.happyhacking.space)
 
@@ -236,26 +236,26 @@ Playbooks are defined as YAML files in the `playbooks/` directory of the templat
 
 ### Subdirectories & System Boundaries
 
-- cmd: [./cmd/README.md](./cmd/README.md) - Executable entry point (`cmd/vt`, `package main`); wiring only, no business logic.
-- internal: [./internal/README.md](./internal/README.md) - Private packages: `app` (dependency container + `DefaultConfig`), `banner` (banner, `AppVersion`), `cli` (Cobra command tree), `logger` (zerolog factory + `SetGlobal`).
-- pkg: [./pkg/README.md](./pkg/README.md) - Public packages: `template` (load/validate templates and playbooks, clone/sync the templates repo) and `provider` (`Provider` interface, `registry`, `dockercompose` backend).
+- cmd: [./cmd](./cmd) - Executable entry point (`cmd/vt`, `package main`); wiring only, no business logic.
+- internal: [./internal](./internal) - Private packages: `app` (dependency container + `DefaultConfig`), `banner` (banner, `AppVersion`), `cli` (Cobra command tree), `logger` (zerolog factory + `SetGlobal`).
+- pkg: [./pkg](./pkg) - Public packages: `template` (load/validate templates and playbooks, clone/sync the templates repo) and `provider` (`Provider` interface, `registry`, `dockercompose` backend).
 
 ### Global Invariants
 
 - Only the commands that need a template load the templates repository (`App.LoadTemplates`). `stop`, `ps`, `--help` and `--version` work without it.
 - An invalid template or playbook is skipped with a warning. When two templates share an ID, the first one found is used.
 - A command that fails, also in part, returns an error, and `main` exits with code 1.
-- The provider map key must equal `Provider.Name()` and the provider key used in template `index.yaml` (`"docker-compose"`).
-- Compose project names always carry the `vt-` prefix (`pkg/provider/dockercompose/utils.go:vtProjectPrefix`); `List` only reports `vt-` stacks.
+- The provider map key, `Provider.Name()` and the provider key in a template `index.yaml` are the same name (`template.DockerComposeProvider`).
+- A template ID starts with `vt-` and is also the Compose project name. `List`, `start` and `stop` touch only containers that carry the `vt.template-id` label.
+- A template or playbook that holds control characters, or is a link out of its directory, is invalid.
 - Dependency direction is mostly `cmd` → `internal` → `pkg`, with one exception: `pkg/provider/dockercompose/utils.go` imports `internal/app` and calls `app.DefaultConfig()`, so compose paths always use the default `TemplatesPath`, not `App.Config`. Provider implementations import `pkg/provider`, never the reverse.
-- `Config.StoragePath` (`$HOME/.vt-cli`) is defined in `internal/app` but has no readers in this repo.
 
 ### Global Side Effects
 
 - Network + disk: if `$HOME/vt-templates` is missing, it is shallow-cloned from `https://github.com/HappyHackingSpace/vt-templates`; `vt template --update` moves it to the remote HEAD and keeps untracked files. The update stops with an error and changes no file when the path is not a git repository, has uncommitted changes, or has local commits. A clone is prepared in `$HOME/vt-templates.partial` and then renamed.
 - Local Docker daemon: `start` builds images, pulls the ones that are missing locally, creates and starts compose stacks, keeps a stopped container whose configuration did not change, and binds published ports without a host IP to `127.0.0.1`; `stop` finds the stack by project name, without loading the template, and runs compose down with `Volumes: true` (volumes are deleted, also for a stack whose containers exited).
-- Process-global state: the zerolog global logger is replaced at startup and on every command (`PersistentPreRun`); `log.Fatal` in `main` exits the process.
-- stdout: banner, go-pretty tables, post-install instructions.
+- Process-global state: the zerolog global logger is replaced at startup and on every command (`PersistentPreRunE`); `log.Fatal` in `main` exits the process.
+- stdout: go-pretty tables, post-install instructions, lab addresses. stderr: logs, and the banner when stderr is a terminal.
 
 ### System Verification
 

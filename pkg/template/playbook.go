@@ -60,7 +60,7 @@ func loadPlaybooksFromDir(pbDir string) (map[string]Playbook, error) {
 			err = errors.New("the id is already used")
 		}
 		if err != nil {
-			log.Warn().Err(err).Msgf("skipping playbook %s", entry.Name())
+			log.Warn().Err(err).Msgf("skipping playbook %q", entry.Name())
 			continue
 		}
 

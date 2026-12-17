@@ -144,3 +144,24 @@ func TestCommandsReturnErrors(t *testing.T) {
 		})
 	}
 }
+
+// TestNoHomeDirectory checks that vt never falls back to ./vt-templates when the
+// home directory is unknown: it stops before it reads or writes there.
+func TestNoHomeDirectory(t *testing.T) {
+	t.Chdir(t.TempDir())
+	t.Setenv("HOME", "")
+	fake := &fakeProvider{}
+
+	for _, args := range [][]string{{"list"}, {"template", "--update"}} {
+		root := newRootAt(app.DefaultConfig().TemplatesPath, fake)
+		root.SetArgs(args)
+		assert.ErrorContains(t, root.Execute(), "home directory", "%v", args)
+	}
+	entries, err := os.ReadDir(".")
+	require.NoError(t, err)
+	assert.Empty(t, entries)
+
+	root := newRootAt(app.DefaultConfig().TemplatesPath, fake)
+	root.SetArgs([]string{"stop", "--id", "vt-a"})
+	assert.NoError(t, root.Execute())
+}
