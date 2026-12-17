@@ -2,7 +2,6 @@ version: 2
 updates:
   - package-ecosystem: "gomod"
     directory: "/"
-    target-branch: "dev"
     schedule:
       interval: "weekly"
     commit-message:
@@ -16,7 +15,6 @@ updates:
 
   - package-ecosystem: "github-actions"
     directory: "/"
-    target-branch: "dev"
     schedule:
       interval: "weekly"
     commit-message:
@@ -29,7 +27,6 @@ updates:
 
   - package-ecosystem: "docker"
     directory: "/"
-    target-branch: "dev"
     schedule:
       interval: "weekly"
     cooldown:
@@ -40,7 +37,6 @@ updates:
 
   - package-ecosystem: "docker-compose"
     directory: "/"
-    target-branch: "dev"
     schedule:
       interval: "weekly"
     cooldown:
