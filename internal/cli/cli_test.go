@@ -120,6 +120,23 @@ func TestStdoutHoldsOnlyData(t *testing.T) {
 	assert.NotContains(t, out, "\x1b")
 }
 
+// TestListCommandsAgree checks that "vt list" and "vt template --list" give the
+// same answer for the same filter.
+func TestListCommandsAgree(t *testing.T) {
+	list := func(args ...string) string {
+		return captureStdout(t, func() {
+			root := newRoot(t, &fakeProvider{})
+			root.SetArgs(args)
+			assert.NoError(t, root.Execute())
+		})
+	}
+	for _, filter := range []string{"", "vt-a", "no-such-lab"} {
+		out := list("list", "--filter", filter)
+		assert.Equal(t, out, list("template", "--list", "--filter", filter), filter)
+		assert.Equal(t, filter != "no-such-lab", strings.Contains(out, "vt-a"), filter)
+	}
+}
+
 // TestCommandsReturnErrors checks that a command that fails, also in part,
 // returns an error: main turns it into exit code 1.
 func TestCommandsReturnErrors(t *testing.T) {

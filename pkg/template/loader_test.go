@@ -1,6 +1,7 @@
 package template
 
 import (
+	"bytes"
 	"fmt"
 	"maps"
 	"os"
@@ -9,6 +10,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/rs/zerolog"
+	"github.com/rs/zerolog/log"
 	"github.com/stretchr/testify/assert"
 )
 
@@ -213,6 +216,33 @@ func TestLoadRepo_WithPlaybooks(t *testing.T) {
 	assert.Len(t, templates, 2)
 	assert.Len(t, playbooks, 1)
 	assert.Contains(t, playbooks, "vt-pb-001")
+}
+
+// TestLoadRepo_Empty checks that a directory without content is an error that
+// names the way out, and not an empty list.
+func TestLoadRepo_Empty(t *testing.T) {
+	_, _, err := LoadRepo(t.Context(), t.TempDir())
+	assert.ErrorContains(t, err, "vt template --update")
+}
+
+// TestLoadRepo_WarnsAboutPlaybookWithMissingTemplate checks that the warning
+// names only the missing template, and that the playbook stays usable.
+func TestLoadRepo_WarnsAboutPlaybookWithMissingTemplate(t *testing.T) {
+	var logs bytes.Buffer
+	old := log.Logger
+	t.Cleanup(func() { log.Logger = old })
+	log.Logger = zerolog.New(&logs)
+
+	repo := t.TempDir()
+	createTestTemplate(t, filepath.Join(repo, "labs"), "vt-here")
+	createTestPlaybook(t, filepath.Join(repo, playbooksDirName), "vt-pb-1", []string{"vt-here", "vt-gone"})
+
+	_, playbooks, err := LoadRepo(t.Context(), repo)
+	assert.NoError(t, err)
+	assert.Contains(t, playbooks, "vt-pb-1")
+	assert.Contains(t, logs.String(), "vt-pb-1")
+	assert.Contains(t, logs.String(), "vt-gone")
+	assert.NotContains(t, logs.String(), "vt-here")
 }
 
 func TestLoadRepo_SkipsHiddenDirs(t *testing.T) {

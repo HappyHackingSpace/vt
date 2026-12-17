@@ -10,8 +10,8 @@ import (
 )
 
 // GetFiltered returns templates matching the given filter and tags, sorted by ID.
-// filter is matched as a case-insensitive substring against the template ID and
-// name. tags are matched exactly (case-insensitive, whitespace-trimmed) against
+// filter is matched as a case-insensitive substring against the template ID, name
+// and tags. tags are matched exactly (case-insensitive, whitespace-trimmed) against
 // template tags with OR logic across the given tags. When both filter and tags
 // are provided, a template must satisfy both conditions.
 func GetFiltered(templates map[string]Template, filter string, tags []string) []Template {
@@ -83,8 +83,10 @@ func normalizeTags(tags []string) []string {
 }
 
 func matchesFilter(tmpl Template, normalizedFilter string) bool {
-	return strings.Contains(strings.ToLower(tmpl.ID), normalizedFilter) ||
-		strings.Contains(strings.ToLower(tmpl.Info.Name), normalizedFilter)
+	texts := append([]string{tmpl.ID, tmpl.Info.Name}, tmpl.Info.Tags...)
+	return slices.ContainsFunc(texts, func(text string) bool {
+		return strings.Contains(strings.ToLower(text), normalizedFilter)
+	})
 }
 
 func matchesAnyTag(tmpl Template, normalizedTags []string) bool {

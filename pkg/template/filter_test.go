@@ -57,6 +57,11 @@ func TestGetFiltered(t *testing.T) {
 			wantIDs: []string{"vt-webgoat"},
 		},
 		{
+			name:    "filter matches a part of a tag",
+			filter:  "OWA",
+			wantIDs: []string{"vt-juice-shop", "vt-webgoat"},
+		},
+		{
 			name:    "filter with no match returns empty",
 			filter:  "does-not-exist",
 			wantIDs: []string{},

@@ -39,8 +39,7 @@ func (c *CLI) newListCommand() *cobra.Command {
 		},
 	}
 
-	cmd.Flags().StringP("filter", "f", "",
-		"Filter templates by case-insensitive substring match on template ID and name")
+	cmd.Flags().StringP("filter", "f", "", "Filter templates by a part of the ID, name or a tag")
 	cmd.Flags().StringP("tags", "t", "",
 		"Filter templates by comma-separated tags (exact case-insensitive match, a template matches if it has any of the tags)")
 
