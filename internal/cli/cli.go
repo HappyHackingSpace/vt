@@ -8,7 +8,6 @@ import (
 	"maps"
 	"slices"
 	"strings"
-	"sync"
 
 	"github.com/happyhackingspace/vt/internal/app"
 	"github.com/happyhackingspace/vt/internal/banner"
@@ -26,6 +25,9 @@ var logLevels = []string{
 	zerolog.FatalLevel.String(),
 	zerolog.PanicLevel.String(),
 }
+
+// printBanner is a variable so that a test can count the calls.
+var printBanner = banner.Print
 
 // CLI encapsulates the command-line interface with its dependencies.
 type CLI struct {
@@ -45,15 +47,11 @@ func New(application *app.App) *CLI {
 // setupCommands initializes all CLI commands and their configurations.
 func (c *CLI) setupCommands() {
 	levels := strings.Join(logLevels, ", ")
-	// Help can run inside a command, and the banner must not appear twice.
-	printBanner := sync.OnceFunc(banner.Print)
-
 	c.rootCmd = &cobra.Command{
 		Use:     "vt",
 		Short:   "Create vulnerable environment",
 		Version: banner.AppVersion,
 		PersistentPreRunE: func(cmd *cobra.Command, _ []string) error {
-			printBanner()
 			level, err := cmd.Flags().GetString("verbosity")
 			if err != nil {
 				return err
@@ -71,7 +69,9 @@ func (c *CLI) setupCommands() {
 
 	defaultHelp := c.rootCmd.HelpFunc()
 	c.rootCmd.SetHelpFunc(func(cmd *cobra.Command, args []string) {
-		printBanner()
+		if cmd == c.rootCmd {
+			printBanner()
+		}
 		defaultHelp(cmd, args)
 	})
 

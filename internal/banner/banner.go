@@ -1,14 +1,13 @@
-// Package banner provides ASCII art banner and colorful text utilities for the vulnerable target application.
+// Package banner draws the logo, the version and a quote for the help screen.
 package banner
 
 import (
-	"crypto/rand"
 	"fmt"
 	"math"
-	"math/big"
-	mathrand "math/rand"
+	"math/rand/v2"
 	"os"
-	"sort"
+	"runtime"
+	"slices"
 	"strings"
 
 	"github.com/happyhackingspace/vt/internal/logger"
@@ -17,18 +16,33 @@ import (
 // AppVersion is the application version, injected at build time via -ldflags.
 var AppVersion = "dev"
 
-// DANGER (#FF3355) base RGB — matching JS DANGER_RGB.
 const (
-	dangerR = 255
-	dangerG = 51
-	dangerB = 85
+	bold   = "1"
+	italic = "3"
+	gray   = "90"
 )
 
+// colorMode says which colors the terminal can show.
+type colorMode int
+
 const (
-	white = "\033[38;2;255;255;255m"
-	gray  = "\033[90m"
-	reset = "\033[0m"
+	noColor colorMode = iota
+	color256
+	trueColor
 )
+
+// detectColorMode reads the color support from the environment. A terminal that
+// does not announce 24-bit color gets the 256 colors that all of them know.
+func detectColorMode(goos string, getenv func(string) string) colorMode {
+	switch {
+	case getenv("NO_COLOR") != "" || getenv("TERM") == "dumb":
+		return noColor
+	// The Windows console has 24-bit color but does not set COLORTERM.
+	case goos == "windows" || slices.Contains([]string{"truecolor", "24bit"}, getenv("COLORTERM")):
+		return trueColor
+	}
+	return color256
+}
 
 // Quote represents a motivational quote with its author.
 type Quote struct {
@@ -48,353 +62,170 @@ var quotesList = []Quote{
 	{Text: "Information wants to be free.", Author: "Stewart Brand"},
 }
 
-// charSets contains alternate character sets for the reticle animation.
-// One is chosen at random each run.
-var charSets = [][]rune{
-	[]rune("アイウエオカキクケコサシスセソタチツテト0123456789ABCDEF"), // Katakana
-	[]rune("АБВГДЕЖЗИКЛМНОПРСТУФ0123456789ABCDEF"), // Cyrillic
-	[]rune("ΑΒΓΔΕΖΗΘΙΚΛΜΝΞΟΠΡΣΤΥ0123456789ABCDEF"), // Greek
-}
+type rgb [3]float64
 
-var matrixChars []rune
-
-const (
-	reticleWidth   = 80
-	reticleHeight  = 26
-	reticleCenterX = 58
-	reticleCenterY = 13
-	maxRadius      = 12.0
-	textZoneEnd    = 36
+// Colors of the brand mark, assets/brand/onion-cross-dark.svg.
+var (
+	cream = rgb{239, 228, 201}
+	ink   = rgb{15, 18, 23}
+	red   = rgb{232, 56, 74}
 )
 
-// Ring band definitions — matching JS RING_BANDS exactly.
-type ringBand struct {
-	inner, outer, bright float64
-}
+// logoSize is the width of the logo in columns. One text row shows two pixel
+// rows, so it must be even.
+const logoSize = 20
 
-var ringBands = []ringBand{
-	{0.20, 0.26, 220}, // innermost ring  (center 0.23, width 0.06)
-	{0.44, 0.50, 190}, // second ring     (center 0.47, width 0.06)
-	{0.68, 0.74, 150}, // third ring      (center 0.71, width 0.06)
-	{0.90, 1.00, 100}, // outermost ring  (center 0.95, width 0.10)
-}
+// logoAt returns the color of the brand mark at a point of its 48x48 SVG
+// canvas. It returns false outside the onion. The mark has three rings. Here it
+// has two wider ones, because three blur at this size.
+func logoAt(x, y float64) (rgb, bool) {
+	// All circles have their center on the diagonal.
+	distance := func(center float64) float64 { return math.Hypot(x-center, y-center) }
 
-// Tick mark ring centers — matching JS TICK_RADII.
-var tickRadii = [4]float64{0.23, 0.47, 0.71, 0.95}
-
-type reticleChar struct {
-	y, x int
-	ch   rune
-	ansi string
-	dist float64
-}
-
-var reticleChars []reticleChar
-
-func init() {
-	matrixChars = charSets[mathrand.Intn(len(charSets))] // #nosec G404 -- decorative
-	reticleChars = generateReticle()
-}
-
-func isWide(r rune) bool {
-	return (r >= 0x30A0 && r <= 0x30FF) || // Katakana
-		(r >= 0x4E00 && r <= 0x9FFF) || // CJK
-		(r >= 0xAC00 && r <= 0xD7AF) // Hangul
-}
-
-func visibleWidth(s string) int {
-	inEsc := false
-	w := 0
-	for _, r := range s {
-		if r == '\033' {
-			inEsc = true
-			continue
+	if distance(24) > 18 {
+		return rgb{}, false
+	}
+	if distance(25.4) <= 3.5 {
+		return red, true
+	}
+	for _, ring := range []struct{ center, radius, width float64 }{
+		{24, 13, 2.5}, {24.8, 7.4, 2.4},
+	} {
+		if math.Abs(distance(ring.center)-ring.radius) <= ring.width/2 {
+			return ink, true
 		}
-		if inEsc {
-			if (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') {
-				inEsc = false
+	}
+	return cream, true
+}
+
+// logoPixel returns the average color of one pixel of the scaled logo, and
+// false when most of the pixel is outside the onion.
+func logoPixel(column, row int) (rgb, bool) {
+	const samples = 8
+	// The onion fills the SVG canvas from 6 to 42.
+	point := func(pixel, sample int) float64 {
+		return 6 + 36*(float64(pixel)+(float64(sample)+0.5)/samples)/logoSize
+	}
+
+	var sum rgb
+	inside := 0
+	for i := range samples {
+		for j := range samples {
+			if c, ok := logoAt(point(column, i), point(row, j)); ok {
+				inside++
+				for k := range sum {
+					sum[k] += c[k]
+				}
 			}
-			continue
 		}
-		if isWide(r) {
-			w += 2
+	}
+	if inside < samples*samples/2 {
+		return rgb{}, false
+	}
+	for k := range sum {
+		sum[k] /= float64(inside)
+	}
+	return sum, true
+}
+
+// logoCell returns one character that shows two pixels, one above the other.
+func logoCell(column, row int, mode colorMode) string {
+	top, hasTop := logoPixel(column, row)
+	bottom, hasBottom := logoPixel(column, row+1)
+	if mode == noColor {
+		// Only the bright pixels are drawn, so the rings stay visible.
+		hasTop, hasBottom = hasTop && top[0] > 127, hasBottom && bottom[0] > 127
+	}
+	switch {
+	case hasTop && hasBottom && mode == noColor:
+		return "█"
+	case hasTop && hasBottom:
+		return style(mode, color(38, top, mode)+";"+color(48, bottom, mode), "▀")
+	case hasTop:
+		return style(mode, color(38, top, mode), "▀")
+	case hasBottom:
+		return style(mode, color(38, bottom, mode), "▄")
+	}
+	return " "
+}
+
+// style wraps text in an escape sequence, or returns it as it is without color.
+func style(mode colorMode, code, text string) string {
+	if mode == noColor {
+		return text
+	}
+	return "\033[" + code + "m" + text + "\033[0m"
+}
+
+// color returns the escape code of a foreground (38) or background (48) color.
+func color(layer int, c rgb, mode colorMode) string {
+	if mode == trueColor {
+		return fmt.Sprintf("%d;2;%.0f;%.0f;%.0f", layer, c[0], c[1], c[2])
+	}
+	return fmt.Sprintf("%d;5;%d", layer, nearest256(c))
+}
+
+// nearest256 returns the closest color of the 256-color palette. It skips the
+// first 16, which every terminal theme changes.
+func nearest256(c rgb) int {
+	best, bestDistance := 0, math.Inf(1)
+	for i := 16; i < 256; i++ {
+		var p rgb
+		if i >= 232 {
+			gray := float64(8 + 10*(i-232))
+			p = rgb{gray, gray, gray}
 		} else {
-			w++
+			levels := [6]float64{0, 95, 135, 175, 215, 255}
+			p = rgb{levels[(i-16)/36], levels[(i-16)/6%6], levels[(i-16)%6]}
+		}
+		// The last two terms compare the hue: without them cream becomes pink.
+		distance := 0.0
+		for _, d := range []float64{
+			c[0] - p[0], c[1] - p[1], c[2] - p[2],
+			(c[0] - c[1]) - (p[0] - p[1]), (c[1] - c[2]) - (p[1] - p[2]),
+		} {
+			distance += d * d
+		}
+		if distance < bestDistance {
+			best, bestDistance = i, distance
 		}
 	}
-	return w
+	return best
 }
 
-func rgbAnsi(r, g, b float64) string {
-	ri := int(math.Max(0, math.Min(255, r)))
-	gi := int(math.Max(0, math.Min(255, g)))
-	bi := int(math.Max(0, math.Min(255, b)))
-	return fmt.Sprintf("\033[38;2;%d;%d;%dm", ri, gi, bi)
-}
-
-// reticleMask returns brightness (0–255) at a grid position.
-// Ported from vulnerable-target.js reticleMask().
-func reticleMask(x, y int) float64 {
-	dx := (float64(x) - float64(reticleCenterX)) / 2.0 // aspect-ratio correction
-	dy := float64(y) - float64(reticleCenterY)
-	dist := math.Sqrt(dx*dx + dy*dy)
-	nd := dist / maxRadius
-
-	// Ring bands
-	for _, band := range ringBands {
-		if nd >= band.inner && nd <= band.outer {
-			return band.bright
-		}
+// render returns the logo with the name and version next to it and a random
+// quote below it.
+func render(mode colorMode) string {
+	text := map[int]string{
+		2: style(mode, bold, "vt") + " " + AppVersion,
+		3: style(mode, gray, "Vulnerable Target"),
+		5: style(mode, gray, "Spin up vulnerable targets"),
+		6: style(mode, gray, "from your terminal"),
+		7: style(mode, gray, "https://vulnerabletarget.com"),
 	}
 
-	// Bullseye hot spot
-	if nd < 0.08 {
-		return 255
-	}
-
-	// Crosshair lines (with center gap at 0.10r)
-	adx := math.Abs(dx) / maxRadius
-	ady := math.Abs(dy) / maxRadius
-	if ady < 0.02 && adx > 0.10 && adx < 1.05 {
-		return 110
-	}
-	if adx < 0.02 && ady > 0.10 && ady < 1.05 {
-		return 110
-	}
-
-	// Tick marks — every 10° around each ring, skip cardinal directions
-	angle := math.Atan2(dy, dx)
-	for _, tr := range tickRadii {
-		if math.Abs(nd-tr) < 0.045 {
-			for t := range 36 {
-				if t%9 == 0 {
-					continue
-				}
-				ta := float64(t) / 36.0 * math.Pi * 2
-				ad := math.Abs(angle - ta)
-				if ad > math.Pi {
-					ad = math.Pi*2 - ad
-				}
-				if ad < 0.06 {
-					return 80
-				}
-			}
-		}
-	}
-
-	// Corner brackets at ±1.08r
-	nx := dx / maxRadius
-	ny := dy / maxRadius
-	for _, sx := range [2]float64{-1, 1} {
-		for _, sy := range [2]float64{-1, 1} {
-			bx := sx * 1.08
-			by := sy * 1.08
-			if math.Abs(ny-by) < 0.025 && nx*sx <= bx*sx && nx*sx >= (bx-sx*0.12)*sx {
-				return 90
-			}
-			if math.Abs(nx-bx) < 0.025 && ny*sy <= by*sy && ny*sy >= (by-sy*0.12)*sy {
-				return 90
-			}
-		}
-	}
-
-	// Diagonal notches at 45° on outer ring
-	if nd > 0.94 && nd < 1.06 {
-		for _, da := range [4]float64{math.Pi / 4, 3 * math.Pi / 4, -3 * math.Pi / 4, -math.Pi / 4} {
-			ad := math.Abs(angle - da)
-			if ad > math.Pi {
-				ad = math.Pi*2 - ad
-			}
-			if ad < 0.05 {
-				return 100
-			}
-		}
-	}
-
-	return 0
-}
-
-// generateReticle builds the character grid.
-// Ported from vulnerable-target.js ReticleCanvas rendering logic.
-func generateReticle() []reticleChar {
-	layoutRng := mathrand.New(mathrand.NewSource(42)) // #nosec G404 -- decorative pattern
-	drawRng := mathrand.New(mathrand.NewSource(77))   // #nosec G404 -- decorative pattern
-	var result []reticleChar
-	occupied := make([][]bool, reticleHeight)
-	for y := range reticleHeight {
-		occupied[y] = make([]bool, reticleWidth+2)
-	}
-
-	for y := range reticleHeight {
-		for x := range reticleWidth {
-			if occupied[y][x] {
-				continue
-			}
-
-			bv := reticleMask(x, y)
-			dx := (float64(x) - float64(reticleCenterX)) / 2.0
-			dy := float64(y) - float64(reticleCenterY)
-			dist := math.Sqrt(dx*dx + dy*dy)
-
-			ch := matrixChars[layoutRng.Intn(len(matrixChars))]
-
-			if bv <= 0 {
-				// Background scatter — approximates JS animated noise layer
-				if layoutRng.Float64() < 0.05 {
-					w := 1
-					if isWide(ch) {
-						w = 2
-					}
-					if x+w > reticleWidth {
-						continue
-					}
-					if w == 2 && occupied[y][x+1] {
-						continue
-					}
-					ansi := rgbAnsi(24, 24, 24)
-					result = append(result, reticleChar{y, x, ch, ansi, dist})
-					occupied[y][x] = true
-					if w == 2 {
-						occupied[y][x+1] = true
-					}
-				}
-				continue
-			}
-
-			// Density gating + alpha — matching JS lines 193-203
-			var alpha float64
-			if bv > 180 {
-				alpha = (200 + drawRng.Float64()*55) / 255
-			} else if bv > 120 {
-				if drawRng.Float64() < 0.8 {
-					alpha = (120 + drawRng.Float64()*90) / 255
-				}
-			} else if bv > 60 {
-				if drawRng.Float64() < 0.5 {
-					alpha = (60 + drawRng.Float64()*80) / 255
-				}
-			} else if bv > 25 {
-				if drawRng.Float64() < 0.2 {
-					alpha = (25 + drawRng.Float64()*45) / 255
-				}
-			}
-
-			if alpha <= 0 {
-				continue
-			}
-
-			// Per-character RGB with slight variation — matching JS lines 206-208
-			rv := math.Min(255, float64(dangerR)+(drawRng.Float64()-0.5)*30)
-			gv := math.Min(255, float64(dangerG)+(drawRng.Float64()-0.5)*12)
-
-			// Effective RGB on black = color * alpha
-			fr := rv * alpha
-			fg := gv * alpha
-			fb := float64(dangerB) * alpha
-
-			// Bullseye glow — approximates JS radial gradient overlay
-			nd := dist / maxRadius
-			if nd < 0.08 {
-				fr += 40
-				fg += 50
-				fb += 40
-			}
-
-			w := 1
-			if isWide(ch) {
-				w = 2
-			}
-			if x+w > reticleWidth {
-				continue
-			}
-			if w == 2 && occupied[y][x+1] {
-				continue
-			}
-
-			ansi := rgbAnsi(fr, fg, fb)
-			result = append(result, reticleChar{y, x, ch, ansi, dist})
-			occupied[y][x] = true
-			if w == 2 {
-				occupied[y][x+1] = true
-			}
-		}
-	}
-
-	return result
-}
-
-func randomQuote() string {
-	if len(quotesList) == 0 {
-		return ""
-	}
-	n, err := rand.Int(rand.Reader, big.NewInt(int64(len(quotesList))))
-	if err != nil {
-		return ""
-	}
-	q := quotesList[n.Int64()]
-	return fmt.Sprintf("\033[3m%s\033[0m — %s", q.Text, q.Author)
-}
-
-// Banner returns the ASCII art banner (non-animated).
-func Banner() string {
 	var b strings.Builder
-	quote := randomQuote()
-
-	textRows := map[int]string{
-		3: white + "  VT" + reset,
-		5: gray + "  vulnerable target " + AppVersion + reset,
-		7: gray + "  // spin up vulnerable targets" + reset,
-		8: gray + "  from your terminal //" + reset,
-	}
-
-	byLine := make(map[int][]reticleChar)
-	for _, c := range reticleChars {
-		byLine[c.y] = append(byLine[c.y], c)
-	}
-	for y := range byLine {
-		sort.Slice(byLine[y], func(i, j int) bool {
-			return byLine[y][i].x < byLine[y][j].x
-		})
-	}
-
-	for y := range reticleHeight {
-		text, hasText := textRows[y]
-		col := 0
-		if hasText {
-			b.WriteString(text)
-			col = visibleWidth(text)
+	for line := range logoSize / 2 {
+		b.WriteString("  ")
+		for column := range logoSize {
+			b.WriteString(logoCell(column, 2*line, mode))
 		}
-
-		for _, c := range byLine[y] {
-			if c.x < textZoneEnd {
-				continue
-			}
-			for col < c.x {
-				b.WriteRune(' ')
-				col++
-			}
-			b.WriteString(c.ansi)
-			b.WriteRune(c.ch)
-			b.WriteString(reset)
-			if isWide(c.ch) {
-				col += 2
-			} else {
-				col++
-			}
+		if text[line] != "" {
+			b.WriteString("   " + text[line])
 		}
-		b.WriteRune('\n')
+		b.WriteString("\n")
 	}
 
-	b.WriteString("\n")
-	b.WriteString("  " + quote + "\n")
-	b.WriteString(gray + strings.Repeat("─", 80) + reset + "\n")
-
+	quote := quotesList[rand.IntN(len(quotesList))] // #nosec G404 -- decorative
+	fmt.Fprintf(&b, "\n  %s — %s\n", style(mode, italic, quote.Text), quote.Author)
 	return b.String()
 }
 
-// Print writes the banner to stderr, and only when that is a terminal.
+// Print writes the banner to stderr when both stderr and stdout are terminals.
+// With stdout in a pipe the banner would mix with a pager, and on Windows
+// go-pretty turns on escape sequences only when stdout is a console.
 func Print() {
-	if logger.IsTerminal(os.Stderr) {
-		fmt.Fprintln(os.Stderr, Banner())
+	if logger.IsTerminal(os.Stderr) && logger.IsTerminal(os.Stdout) {
+		fmt.Fprintln(os.Stderr, render(detectColorMode(runtime.GOOS, os.Getenv)))
 	}
 }

@@ -196,3 +196,25 @@ func TestPlaybookStopsWhenInterrupted(t *testing.T) {
 	assert.ErrorIs(t, root.ExecuteContext(ctx), context.Canceled)
 	assert.Equal(t, []string{"vt-a"}, fake.started)
 }
+
+// TestBannerOnlyInRootHelp checks that the banner does not push the output of
+// a command off the screen.
+func TestBannerOnlyInRootHelp(t *testing.T) {
+	original := printBanner
+	t.Cleanup(func() { printBanner = original })
+
+	for args, want := range map[string]int{
+		"": 1, "--help": 1, "help": 1,
+		"ps": 0, "list": 0, "start --help": 0, "playbook": 0, "--version": 0,
+		"start": 0, // fails: no --id
+	} {
+		count := 0
+		printBanner = func() { count++ }
+		root := newRoot(t, &fakeProvider{})
+		root.SetArgs(strings.Fields(args))
+		captureStdout(t, func() {
+			assert.Equal(t, args == "start", root.Execute() != nil, "vt %s", args)
+		})
+		assert.Equal(t, want, count, "vt %s", args)
+	}
+}
