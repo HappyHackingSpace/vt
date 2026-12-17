@@ -56,7 +56,7 @@ func DetailsWidth(style Style, width int, fields ...[2]string) string {
 	}
 	t := table.NewWriter()
 	t.SetStyle(plain())
-	t.SetColumnConfigs([]table.ColumnConfig{{Number: 2, WidthMax: valueWidth, WidthMaxEnforcer: text.WrapSoft}})
+	t.SetColumnConfigs([]table.ColumnConfig{{Number: 2, WidthMax: valueWidth, WidthMaxEnforcer: wrapLines}})
 	for _, field := range fields {
 		if field[1] != "" {
 			t.AppendRow(table.Row{style.Faint(field[0]), field[1]})
@@ -65,6 +65,16 @@ func DetailsWidth(style Style, width int, fields ...[2]string) string {
 	lines := strings.Split(t.Render(), "\n")
 	for i, line := range lines {
 		lines[i] = strings.TrimRight("  "+line, " ")
+	}
+	return strings.Join(lines, "\n")
+}
+
+// wrapLines breaks each line of s between words. text.WrapSoft alone joins the
+// lines of a list into one paragraph.
+func wrapLines(s string, width int) string {
+	lines := strings.Split(s, "\n")
+	for i, line := range lines {
+		lines[i] = text.WrapSoft(line, width)
 	}
 	return strings.Join(lines, "\n")
 }
