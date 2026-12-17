@@ -4,8 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/rs/zerolog/log"
@@ -28,6 +30,7 @@ var errNoPath = errors.New("the path of the templates is unknown: cannot find th
 //
 // An invalid template or playbook is logged as a warning and left out, so that
 // it does not block the others. When two share an ID, the first one found is kept.
+// A repository with no valid template and no valid playbook is an error.
 func LoadRepo(ctx context.Context, repoPath string) (map[string]Template, map[string]Playbook, error) {
 	if repoPath == "" {
 		return nil, nil, errNoPath
@@ -75,6 +78,17 @@ func LoadRepo(ctx context.Context, repoPath string) (map[string]Template, map[st
 				continue
 			}
 			templates[id] = tmpl
+		}
+	}
+
+	if len(templates) == 0 && len(playbooks) == 0 {
+		return nil, nil, fmt.Errorf("no templates in %s, run 'vt template --update' to download them", repoPath)
+	}
+	for _, id := range slices.Sorted(maps.Keys(playbooks)) {
+		for _, templateID := range playbooks[id].Templates {
+			if _, exists := templates[templateID]; !exists {
+				log.Warn().Msgf("playbook '%s' names template '%s', which does not exist", id, templateID)
+			}
 		}
 	}
 

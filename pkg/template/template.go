@@ -3,7 +3,6 @@ package template
 import (
 	"fmt"
 	"maps"
-	"os"
 	"slices"
 	"strings"
 
@@ -72,58 +71,6 @@ func (t Template) String() string {
 	tw.Style().Options.SeparateColumns = true
 
 	return tw.Render()
-}
-
-// ListTemplatesWithFilter displays templates in a table format, optionally
-// filtered by a part of a tag, sorted by ID.
-func ListTemplatesWithFilter(templates map[string]Template, filterTag string) {
-	t := table.NewWriter()
-	t.SetStyle(table.StyleDefault)
-	t.SetOutputMirror(os.Stdout)
-	t.AppendHeader(table.Row{"ID", "Name", "Author", "Targets", "Type", "Tags"})
-
-	count := 0
-	for _, tmpl := range GetFiltered(templates, "", nil) {
-		if filterTag != "" {
-			hasTag := false
-			for _, tag := range tmpl.Info.Tags {
-				if strings.EqualFold(tag, filterTag) || strings.Contains(strings.ToLower(tag), strings.ToLower(filterTag)) {
-					hasTag = true
-					break
-				}
-			}
-			if !hasTag {
-				continue
-			}
-		}
-
-		t.AppendRow(table.Row{
-			tmpl.ID,
-			tmpl.Info.Name,
-			tmpl.Info.Author,
-			strings.Join(tmpl.Info.Targets, ", "),
-			tmpl.Info.Type,
-			strings.Join(tmpl.Info.Tags, ", "),
-		})
-		count++
-	}
-
-	if count == 0 {
-		if filterTag != "" {
-			fmt.Printf("No templates found with tag matching '%s'\n", filterTag)
-		} else {
-			fmt.Println("No templates found")
-		}
-		return
-	}
-
-	if filterTag != "" {
-		t.SetCaption("Found %d templates with tag matching '%s'", count, filterTag)
-	} else {
-		t.SetCaption("there are %d templates", count)
-	}
-	t.SetIndexColumn(0)
-	t.Render()
 }
 
 // GetByID retrieves a template by its ID from the given templates map.

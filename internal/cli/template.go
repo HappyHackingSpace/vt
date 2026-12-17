@@ -49,7 +49,7 @@ func (c *CLI) newTemplateCommand() *cobra.Command {
 			}
 
 			if list {
-				tmpl.ListTemplatesWithFilter(c.app.Templates, filter)
+				tmpl.ListFilteredTemplates(c.app.Templates, filter, nil)
 			} else {
 				log.Info().Msg("Templates updated successfully")
 			}
@@ -59,7 +59,7 @@ func (c *CLI) newTemplateCommand() *cobra.Command {
 
 	cmd.Flags().BoolP("list", "l", false, "List available templates")
 	cmd.Flags().BoolP("update", "u", false, "Fetch templates repository to local working directory")
-	cmd.Flags().StringP("filter", "f", "", "Filter templates by a part of a tag (only works with --list)")
+	cmd.Flags().StringP("filter", "f", "", "Filter templates by a part of the ID, name or a tag (only works with --list)")
 	cmd.MarkFlagsMutuallyExclusive("list", "update")
 
 	return cmd
