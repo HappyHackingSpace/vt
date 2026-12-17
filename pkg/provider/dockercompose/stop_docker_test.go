@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	tmpl "github.com/happyhackingspace/vt/pkg/template"
 	"github.com/stretchr/testify/assert"
@@ -114,6 +115,17 @@ func TestForeignProjectIsNotTouched(t *testing.T) {
 	assert.Equal(t, before, containers())
 }
 
+// stopContainer stops a container and waits until Docker lists it as stopped:
+// "docker stop" can return a moment before the list, which Start reads, changes.
+func stopContainer(t *testing.T, id string) {
+	t.Helper()
+	require.NoError(t, exec.Command("docker", "stop", "-t", "1", id).Run())
+	require.Eventually(t, func() bool {
+		out, err := exec.Command("docker", "ps", "-q", "--filter", "id="+id).Output()
+		return err == nil && len(out) == 0
+	}, 10*time.Second, 20*time.Millisecond)
+}
+
 // writeLab writes a template with the given compose file under a temporary home
 // directory, the place where Start looks for it.
 func writeLab(t *testing.T, id, compose string) {
@@ -212,19 +224,19 @@ func TestStartReusesLocalState(t *testing.T) {
 	require.NoError(t, d.Start(template))
 	first := container()
 	docker("exec", first, "touch", "/progress")
-	docker("stop", "-t", "1", first)
+	stopContainer(t, first)
 
 	require.NoError(t, d.Start(template))
 	assert.Equal(t, first, container(), "same container")
 	docker("exec", first, "ls", "/progress")
 
 	docker("commit", first, localImage) // same tag, other image
-	docker("stop", "-t", "1", first)
+	stopContainer(t, first)
 	require.NoError(t, d.Start(template))
 	second := container()
 	assert.NotEqual(t, first, second, "new container after an image change")
 
-	docker("stop", "-t", "1", second)
+	stopContainer(t, second)
 	writeLab(t, id, compose("3601"))
 	require.NoError(t, d.Start(template))
 	assert.NotEqual(t, second, container(), "new container after a compose change")
@@ -264,7 +276,7 @@ func TestStartKeepsBuiltLab(t *testing.T) {
 
 	require.NoError(t, d.Start(template))
 	first := container()
-	require.NoError(t, exec.Command("docker", "stop", "-t", "1", first).Run())
+	stopContainer(t, first)
 
 	require.NoError(t, d.Start(template))
 	assert.Equal(t, first, container())
