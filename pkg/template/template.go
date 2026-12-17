@@ -3,20 +3,25 @@ package template
 import (
 	"fmt"
 	"maps"
+	"regexp"
 	"slices"
 	"strings"
 
 	"github.com/happyhackingspace/vt/internal/ui"
 )
 
+// listItem matches a line such as "- text" or "2. text".
+var listItem = regexp.MustCompile(`^([-*•]|\d+[.)])\s`)
+
 // Template represents a vulnerable target environment configuration.
 type Template struct {
-	ID             string                    `yaml:"id" jsonschema:"required"`
-	Info           Info                      `yaml:"info" jsonschema:"required"`
-	ProofOfConcept map[string]any            `yaml:"poc"`
-	Remediation    []string                  `yaml:"remediation"`
-	Providers      map[string]ProviderConfig `yaml:"providers" jsonschema:"required,minProperties=1"`
-	PostInstall    []string                  `yaml:"post-install"`
+	ID              string                    `yaml:"id" jsonschema:"required"`
+	Info            Info                      `yaml:"info" jsonschema:"required"`
+	Vulnerabilities Vulnerabilities           `yaml:"vulnerabilities"`
+	ProofOfConcept  map[string]any            `yaml:"poc"`
+	Remediation     []string                  `yaml:"remediation"`
+	Providers       map[string]ProviderConfig `yaml:"providers" jsonschema:"required,minProperties=1"`
+	PostInstall     []string                  `yaml:"post-install"`
 	// Dir is the directory that the template was loaded from. It is empty for a
 	// template that did not come from LoadRepo.
 	Dir string `yaml:"-"`
@@ -32,11 +37,14 @@ type Info struct {
 	AffectedVersions []string `yaml:"affected_versions"`
 	FixedVersion     string   `yaml:"fixed_version"`
 	Cve              string   `yaml:"cve"`
-	Cwe              string   `yaml:"cwe"`
-	Cvss             Cvss     `yaml:"cvss"`
-	Difficulty       string   `yaml:"difficulty"`
-	Tags             []string `yaml:"tags" jsonschema:"required,minItems=1"`
-	References       []string `yaml:"references"`
+	// Cwe is the CWE of a template from before each finding had its own.
+	//
+	// Deprecated: use the Cwe of Template.Vulnerabilities.
+	Cwe        string   `yaml:"cwe"`
+	Cvss       Cvss     `yaml:"cvss"`
+	Difficulty string   `yaml:"difficulty"`
+	Tags       []string `yaml:"tags" jsonschema:"required,minItems=1"`
+	References []string `yaml:"references"`
 }
 
 // ProviderConfig contains configuration for a specific provider.
@@ -60,10 +68,14 @@ func (t Template) String() string {
 // order that "vt inspect" shows them. The value of a field that the template
 // does not set is empty.
 func (t Template) Fields() [][2]string {
+	cwes := t.Vulnerabilities.cwes()
+	if len(cwes) == 0 && t.Info.Cwe != "" { //nolint:staticcheck // older templates have it here
+		cwes = []string{t.Info.Cwe} //nolint:staticcheck // older templates have it here
+	}
 	return [][2]string{
 		{"ID", t.ID},
 		{"Name", t.Info.Name},
-		{"Description", t.Info.Description},
+		{"Description", joinProse(t.Info.Description)},
 		{"Author", t.Info.Author},
 		{"Type", t.Info.Type},
 		{"Difficulty", t.Info.Difficulty},
@@ -71,12 +83,13 @@ func (t Template) Fields() [][2]string {
 		{"Affected Versions", formatList(t.Info.AffectedVersions)},
 		{"Fixed Version", t.Info.FixedVersion},
 		{"CVE", t.Info.Cve},
-		{"CWE", t.Info.Cwe},
+		{"CWE", strings.Join(cwes, ", ")},
 		{"Severity", t.Info.Cvss.Severity},
 		{"CVSS Score", t.Info.Cvss.Score},
 		{"CVSS Metrics", t.Info.Cvss.Metrics},
 		{"Tags", strings.Join(t.Info.Tags, ", ")},
 		{"References", formatList(t.Info.References)},
+		{"Vulnerabilities", formatList(t.Vulnerabilities.lines())},
 		{"Proof of Concept", formatPoc(t.ProofOfConcept)},
 		{"Remediation", formatList(t.Remediation)},
 		{"Providers", formatProviders(t.Providers)},
@@ -127,6 +140,26 @@ func formatPocValue(v any) string {
 
 func formatProviders(providers map[string]ProviderConfig) string {
 	return strings.Join(slices.Sorted(maps.Keys(providers)), "\n")
+}
+
+// joinProse joins the lines of each paragraph, so that the text fills the width
+// of the terminal and not that of the file. A list item stays on its own line.
+func joinProse(s string) string {
+	var out strings.Builder
+	previous := ""
+	for i, line := range strings.Split(strings.TrimSpace(s), "\n") {
+		line = strings.TrimSpace(line)
+		switch {
+		case i == 0:
+		case line == "" || previous == "" || listItem.MatchString(line):
+			out.WriteString("\n")
+		default:
+			out.WriteString(" ")
+		}
+		out.WriteString(line)
+		previous = line
+	}
+	return out.String()
 }
 
 func formatList(items []string) string {
