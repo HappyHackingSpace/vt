@@ -1,3 +1,7 @@
 [default.extend-identifiers]
 # normalized distance in reticle rendering (banner.go)
 nd = "nd"
+
+[files]
+# The yamllint action leaves a temporary file with a random name in the workspace.
+extend-exclude = ["yamllint-*"]
