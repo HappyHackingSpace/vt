@@ -31,9 +31,10 @@ func (c *CLI) newPlaybookCommand() *cobra.Command {
 // newPlaybookRunCommand creates the playbook run subcommand.
 func (c *CLI) newPlaybookRunCommand() *cobra.Command {
 	cmd := &cobra.Command{
-		Use:   "run",
-		Args:  cobra.NoArgs,
-		Short: "Run all templates defined in a playbook file",
+		Use:     "run",
+		Args:    cobra.NoArgs,
+		PreRunE: requireID,
+		Short:   "Run all templates defined in a playbook file",
 		Run: func(cmd *cobra.Command, _ []string) {
 			playbookID, err := cmd.Flags().GetString("id")
 			if err != nil {
@@ -103,9 +104,10 @@ func (c *CLI) newPlaybookRunCommand() *cobra.Command {
 // newPlaybookStopCommand creates the playbook stop subcommand.
 func (c *CLI) newPlaybookStopCommand() *cobra.Command {
 	cmd := &cobra.Command{
-		Use:   "stop",
-		Args:  cobra.NoArgs,
-		Short: "Stop all templates defined in a playbook",
+		Use:     "stop",
+		Args:    cobra.NoArgs,
+		PreRunE: requireID,
+		Short:   "Stop all templates defined in a playbook",
 		Run: func(cmd *cobra.Command, _ []string) {
 			playbookID, err := cmd.Flags().GetString("id")
 			if err != nil {

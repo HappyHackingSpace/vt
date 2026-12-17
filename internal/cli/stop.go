@@ -12,9 +12,10 @@ import (
 // newStopCommand creates the stop command.
 func (c *CLI) newStopCommand() *cobra.Command {
 	cmd := &cobra.Command{
-		Use:   "stop",
-		Args:  cobra.NoArgs,
-		Short: "Stop vulnerable environment by template id and provider",
+		Use:     "stop",
+		Args:    cobra.NoArgs,
+		PreRunE: requireID,
+		Short:   "Stop vulnerable environment by template id and provider",
 		Run: func(cmd *cobra.Command, _ []string) {
 			providerName, err := cmd.Flags().GetString("provider")
 			if err != nil {

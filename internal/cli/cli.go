@@ -2,6 +2,7 @@
 package cli
 
 import (
+	"errors"
 	"fmt"
 	"maps"
 	"slices"
@@ -88,4 +89,17 @@ func (c *CLI) Run() error {
 // providerNames returns a slice of registered provider names.
 func (c *CLI) providerNames() []string {
 	return slices.Collect(maps.Keys(c.app.Providers))
+}
+
+// requireID rejects an empty --id before the command runs, so that a script
+// which passes an unset variable gets an error and not exit code 0.
+func requireID(cmd *cobra.Command, _ []string) error {
+	id, err := cmd.Flags().GetString("id")
+	if err != nil {
+		return err
+	}
+	if strings.TrimSpace(id) == "" {
+		return errors.New("--id is empty")
+	}
+	return nil
 }

@@ -10,9 +10,10 @@ import (
 
 func (c *CLI) newInspectCommand() *cobra.Command {
 	cmd := &cobra.Command{
-		Use:   "inspect",
-		Args:  cobra.NoArgs,
-		Short: "inspect operations",
+		Use:     "inspect",
+		Args:    cobra.NoArgs,
+		PreRunE: requireID,
+		Short:   "inspect operations",
 		Run: func(cmd *cobra.Command, _ []string) {
 			templateID, err := cmd.Flags().GetString("id")
 			if err != nil {

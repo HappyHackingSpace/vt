@@ -12,9 +12,10 @@ import (
 // newStartCommand creates the start command.
 func (c *CLI) newStartCommand() *cobra.Command {
 	cmd := &cobra.Command{
-		Use:   "start",
-		Args:  cobra.NoArgs,
-		Short: "Runs selected template on chosen provider",
+		Use:     "start",
+		Args:    cobra.NoArgs,
+		PreRunE: requireID,
+		Short:   "Runs selected template on chosen provider",
 		Run: func(cmd *cobra.Command, _ []string) {
 			providerName, err := cmd.Flags().GetString("provider")
 			if err != nil {
@@ -24,13 +25,6 @@ func (c *CLI) newStartCommand() *cobra.Command {
 			templateID, err := cmd.Flags().GetString("id")
 			if err != nil {
 				log.Fatal().Msgf("%v", err)
-			}
-
-			if len(templateID) == 0 {
-				if err := cmd.Help(); err != nil {
-					log.Fatal().Msgf("%v", err)
-				}
-				return
 			}
 
 			provider, ok := c.app.GetProvider(providerName)
