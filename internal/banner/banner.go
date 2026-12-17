@@ -7,16 +7,9 @@ import (
 	"math"
 	"math/big"
 	mathrand "math/rand"
-	"os"
 	"sort"
 	"strings"
-	"time"
-
-	"golang.org/x/term"
 )
-
-// AppName is the application name.
-const AppName = "vt"
 
 // AppVersion is the application version, injected at build time via -ldflags.
 var AppVersion = "dev"
@@ -339,32 +332,6 @@ func randomQuote() string {
 	return fmt.Sprintf("\033[3m%s\033[0m — %s", q.Text, q.Author)
 }
 
-func isTerminal() bool {
-	return term.IsTerminal(int(os.Stdout.Fd())) // #nosec G115 -- stdout fd will not overflow int
-}
-
-func flush() {
-	if err := os.Stdout.Sync(); err != nil {
-		return
-	}
-}
-
-func moveCursor(row, col int) {
-	fmt.Printf("\033[%d;%dH", row, col)
-}
-
-func hideCursor() {
-	fmt.Print("\033[?25l")
-}
-
-func showCursor() {
-	fmt.Print("\033[?25h")
-}
-
-func printColored(text, color string) {
-	fmt.Print(color + text + reset)
-}
-
 // Banner returns the ASCII art banner (non-animated).
 func Banner() string {
 	var b strings.Builder
@@ -420,91 +387,6 @@ func Banner() string {
 	b.WriteString(gray + strings.Repeat("─", 80) + reset + "\n")
 
 	return b.String()
-}
-
-// PrintAnimated displays the banner with targeting lock-on animation.
-func PrintAnimated() {
-	if !isTerminal() {
-		fmt.Print(Banner())
-		return
-	}
-
-	hideCursor()
-	defer showCursor()
-
-	quote := randomQuote()
-	startRow := 1
-
-	var sorted []reticleChar
-	for _, c := range reticleChars {
-		if c.x >= textZoneEnd {
-			sorted = append(sorted, c)
-		}
-	}
-	sort.Slice(sorted, func(i, j int) bool {
-		return sorted[i].dist > sorted[j].dist
-	})
-
-	for _, c := range sorted {
-		moveCursor(startRow+c.y, c.x+1)
-		printColored(string(c.ch), c.ansi)
-		flush()
-		time.Sleep(1 * time.Millisecond)
-	}
-
-	// VT title
-	time.Sleep(200 * time.Millisecond)
-	moveCursor(startRow+3, 3)
-	for _, ch := range "VT" {
-		printColored(string(ch), white)
-		flush()
-		time.Sleep(40 * time.Millisecond)
-	}
-
-	// Subtitle + version
-	time.Sleep(80 * time.Millisecond)
-	moveCursor(startRow+5, 3)
-	for _, ch := range "vulnerable target " + AppVersion {
-		printColored(string(ch), gray)
-		flush()
-		time.Sleep(15 * time.Millisecond)
-	}
-
-	// Tagline
-	time.Sleep(60 * time.Millisecond)
-	moveCursor(startRow+7, 3)
-	for _, ch := range "// spin up vulnerable targets" {
-		printColored(string(ch), gray)
-		flush()
-		time.Sleep(10 * time.Millisecond)
-	}
-	moveCursor(startRow+8, 3)
-	for _, ch := range "from your terminal //" {
-		printColored(string(ch), gray)
-		flush()
-		time.Sleep(10 * time.Millisecond)
-	}
-
-	// Quote
-	time.Sleep(100 * time.Millisecond)
-	moveCursor(startRow+reticleHeight+1, 3)
-	for _, ch := range quote {
-		fmt.Print(string(ch))
-		flush()
-		time.Sleep(6 * time.Millisecond)
-	}
-
-	// Separator
-	time.Sleep(80 * time.Millisecond)
-	moveCursor(startRow+reticleHeight+2, 1)
-	for range 80 {
-		printColored("─", gray)
-		flush()
-		time.Sleep(1 * time.Millisecond)
-	}
-
-	moveCursor(startRow+reticleHeight+4, 1)
-	fmt.Println()
 }
 
 // Print displays the banner to stdout.

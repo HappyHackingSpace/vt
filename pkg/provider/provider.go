@@ -20,6 +20,5 @@ type Provider interface {
 	Name() string
 	Start(template *tmpl.Template) error
 	Stop(template *tmpl.Template) error
-	Status(template *tmpl.Template) (string, error)
 	List() ([]ListDeployment, error)
 }

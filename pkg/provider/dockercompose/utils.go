@@ -158,29 +158,6 @@ func runComposeDown(dockerCli command.Cli, projectName string) error {
 	})
 }
 
-func runComposeStats(dockerCli command.Cli, project *types.Project) (bool, error) {
-	composeService := compose.NewComposeService(dockerCli)
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
-	defer cancel()
-
-	summary, err := composeService.Ps(ctx, project.Name, api.PsOptions{
-		Project: project,
-		All:     true,
-	})
-
-	if err != nil {
-		return false, err
-	}
-
-	for i := 0; i < len(summary); i++ {
-		if summary[i].State != "running" {
-			return false, nil
-		}
-	}
-
-	return true, nil
-}
-
 const vtProjectPrefix = "vt-"
 
 // toProjectName converts a template ID to a Docker Compose project name.
@@ -189,11 +166,6 @@ const vtProjectPrefix = "vt-"
 //   - "mytemplate"   → "vt-mytemplate"
 func toProjectName(templateID string) string {
 	return vtProjectPrefix + strings.TrimPrefix(templateID, vtProjectPrefix)
-}
-
-// toTemplateID extracts the template ID from a Docker Compose project name.
-func toTemplateID(projectName string) string {
-	return projectName
 }
 
 // listVTProjects lists all running vt projects via Docker API.
