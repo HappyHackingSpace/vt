@@ -13,6 +13,7 @@ import (
 func (c *CLI) newStopCommand() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "stop",
+		Args:  cobra.NoArgs,
 		Short: "Stop vulnerable environment by template id and provider",
 		Run: func(cmd *cobra.Command, _ []string) {
 			providerName, err := cmd.Flags().GetString("provider")
@@ -30,12 +31,9 @@ func (c *CLI) newStopCommand() *cobra.Command {
 				log.Fatal().Msgf("provider %s not found", providerName)
 			}
 
-			template, err := tmpl.GetByID(c.app.Templates, templateID)
-			if err != nil {
-				log.Fatal().Msgf("%v", err)
-			}
-
-			err = provider.Stop(template)
+			// Stop needs only the ID: a lab must stay stoppable after its
+			// template is deleted or changed.
+			err = provider.Stop(&tmpl.Template{ID: templateID})
 			if err != nil {
 				log.Fatal().Msgf("%v", err)
 			}

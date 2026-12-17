@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/docker/compose/v2/pkg/api"
 	"github.com/happyhackingspace/vt/pkg/provider"
 	tmpl "github.com/happyhackingspace/vt/pkg/template"
 )
@@ -54,7 +55,7 @@ func (d *DockerCompose) isRunning(template *tmpl.Template) (bool, error) {
 func (d *DockerCompose) Start(template *tmpl.Template) error {
 	running, _ := d.isRunning(template) //nolint:errcheck
 	if running {
-		return fmt.Errorf("already running")
+		return fmt.Errorf("already running: run 'vt stop --id %s' first to reset it", template.ID)
 	}
 
 	dockerCli, err := createDockerCLI()
@@ -70,28 +71,32 @@ func (d *DockerCompose) Start(template *tmpl.Template) error {
 	return runComposeUp(dockerCli, project)
 }
 
-// Stop shuts down the vulnerable target environment using Docker Compose.
+// Stop removes the containers, networks and volumes of the deployment.
+//
+// Stop reads only template.ID and finds the deployment by its Compose project
+// name. It does not load the template files, so it also removes a deployment
+// whose template was deleted or changed, and one whose containers exited.
+// It returns an error when the deployment has no containers.
 func (d *DockerCompose) Stop(template *tmpl.Template) error {
-	running, err := d.isRunning(template)
-	if err != nil {
-		return err
-	}
-
-	if !running {
-		return fmt.Errorf("deployment not running")
-	}
-
 	dockerCli, err := createDockerCLI()
 	if err != nil {
 		return err
 	}
 
-	project, err := loadComposeProject(*template)
+	projectName := toProjectName(template.ID)
+	containers, err := getProjectContainers(dockerCli, projectName)
 	if err != nil {
 		return err
 	}
 
-	return runComposeDown(dockerCli, project)
+	// shortcut: a deployment with a network or volume but no container is
+	// reported as not running and stays; remove it by label when start gets
+	// rollback on failure.
+	if len(containers) == 0 {
+		return fmt.Errorf("deployment not running")
+	}
+
+	return runComposeDown(dockerCli, projectName)
 }
 
 // Status returns status the vulnerable target environment using Docker Compose.
@@ -118,7 +123,29 @@ func (d *DockerCompose) Status(template *tmpl.Template) (string, error) {
 	return "running", err
 }
 
-// List returns all running vt deployments discovered from Docker.
+// stackStatus summarizes the container states of one deployment: "running"
+// when every container runs, "exited" when none does, "degraded" otherwise.
+func stackStatus(containers []api.ContainerSummary) string {
+	running := 0
+	for _, c := range containers {
+		if c.State == "running" {
+			running++
+		}
+	}
+
+	switch running {
+	case len(containers):
+		return "running"
+	case 0:
+		return "exited"
+	default:
+		return "degraded"
+	}
+}
+
+// List returns all vt deployments discovered from Docker, also the ones whose
+// containers exited, so that a broken deployment stays visible and can be
+// stopped.
 func (d *DockerCompose) List() ([]provider.ListDeployment, error) {
 	dockerCli, err := createDockerCLI()
 	if err != nil {
@@ -160,20 +187,7 @@ func (d *DockerCompose) List() ([]provider.ListDeployment, error) {
 				}
 			}
 
-			// Determine overall status from containers
-			allRunning := true
-			for _, c := range containers {
-				if c.State != "running" {
-					allRunning = false
-					break
-				}
-			}
-			if allRunning {
-				status = "running"
-			} else {
-				// Skip deployments that are not fully running
-				continue
-			}
+			status = stackStatus(containers)
 		}
 
 		deployments = append(deployments, provider.ListDeployment{
