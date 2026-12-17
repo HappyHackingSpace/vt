@@ -1,6 +1,8 @@
 package cli
 
 import (
+	"errors"
+
 	tmpl "github.com/happyhackingspace/vt/pkg/template"
 	"github.com/rs/zerolog/log"
 	"github.com/spf13/cobra"
@@ -12,66 +14,53 @@ func (c *CLI) newTemplateCommand() *cobra.Command {
 		Use:   "template",
 		Args:  cobra.NoArgs,
 		Short: "template operations",
-		Run: func(cmd *cobra.Command, _ []string) {
+		RunE: func(cmd *cobra.Command, _ []string) error {
 			list, err := cmd.Flags().GetBool("list")
 			if err != nil {
-				log.Error().Err(err).Msg("failed to get list flag")
-				return
+				return err
 			}
 
 			update, err := cmd.Flags().GetBool("update")
 			if err != nil {
-				log.Error().Err(err).Msg("failed to get update flag")
-				return
+				return err
 			}
 
 			filter, err := cmd.Flags().GetString("filter")
 			if err != nil {
-				log.Error().Err(err).Msg("failed to get filter flag")
-				return
-			}
-
-			if list && update {
-				log.Error().Msg("only one of --list, or --update can be specified")
-				return
+				return err
 			}
 
 			if filter != "" && !list {
-				log.Error().Msg("--filter can only be used with --list")
-				return
+				return errors.New("--filter can only be used with --list")
 			}
 
 			if !list && !update {
-				if err := cmd.Help(); err != nil {
-					log.Error().Err(err).Msg("failed to display help")
-				}
-				return
-			}
-
-			if list {
-				tmpl.ListTemplatesWithFilter(c.app.Templates, filter)
-				return
+				return cmd.Help()
 			}
 
 			if update {
 				if err := tmpl.SyncTemplates(c.app.Config.TemplatesPath); err != nil {
-					log.Fatal().Err(err).Msg("failed to sync templates")
+					return err
 				}
-				templates, playbooks, err := tmpl.LoadRepo(c.app.Config.TemplatesPath)
-				if err != nil {
-					log.Fatal().Err(err).Msg("failed to reload templates")
-				}
-				c.app.Templates = templates
-				c.app.Playbooks = playbooks
-				log.Info().Msg("Templates updated successfully")
-				return
 			}
+
+			if err := c.app.LoadTemplates(); err != nil {
+				return err
+			}
+
+			if list {
+				tmpl.ListTemplatesWithFilter(c.app.Templates, filter)
+			} else {
+				log.Info().Msg("Templates updated successfully")
+			}
+			return nil
 		},
 	}
 
 	cmd.Flags().BoolP("list", "l", false, "List available templates")
 	cmd.Flags().BoolP("update", "u", false, "Fetch templates repository to local working directory")
 	cmd.Flags().StringP("filter", "f", "", "Filter templates by tag or keyword (only works with --list)")
+	cmd.MarkFlagsMutuallyExclusive("list", "update")
 
 	return cmd
 }

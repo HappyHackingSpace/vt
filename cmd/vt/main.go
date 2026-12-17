@@ -6,7 +6,6 @@ import (
 	"github.com/happyhackingspace/vt/internal/cli"
 	"github.com/happyhackingspace/vt/internal/logger"
 	"github.com/happyhackingspace/vt/pkg/provider/registry"
-	"github.com/happyhackingspace/vt/pkg/template"
 	"github.com/rs/zerolog/log"
 )
 
@@ -16,16 +15,9 @@ func main() {
 	appLogger := logger.NewWithLevel(cfg.LogLevel)
 	logger.SetGlobal(appLogger)
 
-	templates, playbooks, err := template.LoadRepo(cfg.TemplatesPath)
-	if err != nil {
-		log.Fatal().Err(err).Msg("failed to load templates")
-	}
-
-	providers := registry.NewProviders()
-
-	application := app.NewApp(templates, playbooks, providers, cfg)
+	application := app.NewApp(registry.NewProviders(), cfg)
 
 	if err := cli.New(application).Run(); err != nil {
-		log.Fatal().Err(err).Msg("CLI error")
+		log.Fatal().Msgf("%v", err)
 	}
 }

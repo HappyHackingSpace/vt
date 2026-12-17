@@ -2,6 +2,7 @@
 package app
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 
@@ -38,19 +39,27 @@ func DefaultConfig() *Config {
 	}
 }
 
-// NewApp creates a new App instance with the given dependencies.
-func NewApp(
-	templates map[string]template.Template,
-	playbooks map[string]template.Playbook,
-	providers map[string]provider.Provider,
-	config *Config,
-) *App {
+// NewApp creates a new App instance with the given dependencies. Templates and
+// playbooks stay empty until LoadTemplates runs.
+func NewApp(providers map[string]provider.Provider, config *Config) *App {
 	return &App{
-		Templates: templates,
-		Playbooks: playbooks,
 		Providers: providers,
 		Config:    config,
 	}
+}
+
+// LoadTemplates reads the templates and playbooks from Config.TemplatesPath and
+// clones the templates repository first when that path does not exist. Only the
+// commands that need a template call it, so that a broken repository cannot
+// block the others, above all stop.
+func (a *App) LoadTemplates() error {
+	templates, playbooks, err := template.LoadRepo(a.Config.TemplatesPath)
+	if err != nil {
+		return fmt.Errorf("failed to load templates: %w", err)
+	}
+	a.Templates = templates
+	a.Playbooks = playbooks
+	return nil
 }
 
 // GetProvider retrieves a provider by name from the app's provider map.

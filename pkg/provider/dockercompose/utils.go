@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net"
+	"os"
 	"slices"
 	"strconv"
 	"strings"
@@ -82,6 +83,9 @@ func loadComposeProject(template tmpl.Template) (*types.Project, error) {
 		serviceCopy.Labels["com.docker.compose.config-hash"] = name
 		serviceCopy.Labels["com.docker.compose.oneoff"] = "False"
 		serviceCopy.Labels["vt.template-id"] = template.ID
+		// Compose records the image ID here to notice a rebuilt or updated image.
+		// It drops the ID without an error when the map is nil.
+		serviceCopy.CustomLabels = types.Labels{}
 		bindLoopback(serviceCopy.Ports)
 		updatedServices[name] = serviceCopy
 	}
@@ -113,6 +117,14 @@ func runComposeUp(dockerCli command.Cli, project *types.Project) error {
 	}
 
 	if len(servicesToBuild) > 0 {
+		// The default attestation holds a timestamp: an unchanged build would get
+		// a new image ID, and Create would replace the container. The variable
+		// also works without the buildx plugin, where Compose v2.40.3 mixes up
+		// BuildOptions.Provenance.
+		if err := os.Setenv("BUILDX_NO_DEFAULT_ATTESTATIONS", "1"); err != nil {
+			return err
+		}
+
 		err := composeService.Build(ctx, project, api.BuildOptions{
 			Services: servicesToBuild,
 		})
@@ -121,15 +133,12 @@ func runComposeUp(dockerCli command.Cli, project *types.Project) error {
 		}
 	}
 
-	err := composeService.Pull(ctx, project, api.PullOptions{})
-	if err != nil {
-		return err
-	}
-
-	err = composeService.Create(ctx, project, api.CreateOptions{
+	// Create pulls only the images that are missing locally, and keeps a stopped
+	// container whose configuration did not change.
+	err := composeService.Create(ctx, project, api.CreateOptions{
 		Services:      project.ServiceNames(),
 		RemoveOrphans: true,
-		Recreate:      api.RecreateForce,
+		Recreate:      api.RecreateDiverged,
 		Inherit:       true,
 		QuietPull:     false,
 	})

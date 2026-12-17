@@ -4,7 +4,6 @@ import (
 	"fmt"
 
 	templ "github.com/happyhackingspace/vt/pkg/template"
-	"github.com/rs/zerolog/log"
 	"github.com/spf13/cobra"
 )
 
@@ -14,23 +13,27 @@ func (c *CLI) newInspectCommand() *cobra.Command {
 		Args:    cobra.NoArgs,
 		PreRunE: requireID,
 		Short:   "inspect operations",
-		Run: func(cmd *cobra.Command, _ []string) {
+		RunE: func(cmd *cobra.Command, _ []string) error {
 			templateID, err := cmd.Flags().GetString("id")
 			if err != nil {
-				log.Fatal().Msgf("%v", err)
+				return err
+			}
+
+			if err := c.app.LoadTemplates(); err != nil {
+				return err
 			}
 
 			if template, err := templ.GetByID(c.app.Templates, templateID); err == nil {
 				fmt.Println(template.String())
-				return
+				return nil
 			}
 
 			if pb, err := templ.GetPlaybookByID(c.app.Playbooks, templateID); err == nil {
 				fmt.Println(pb.String())
-				return
+				return nil
 			}
 
-			log.Fatal().Msgf("'%s' not found as a template or playbook", templateID)
+			return fmt.Errorf("'%s' not found as a template or playbook", templateID)
 		},
 	}
 	cmd.Flags().String("id", "", "Specify a template ID for targeted vulnerable environment")

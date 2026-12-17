@@ -5,7 +5,6 @@ import (
 	"strings"
 
 	tmpl "github.com/happyhackingspace/vt/pkg/template"
-	"github.com/rs/zerolog/log"
 	"github.com/spf13/cobra"
 )
 
@@ -15,25 +14,28 @@ func (c *CLI) newListCommand() *cobra.Command {
 		Use:   "list",
 		Args:  cobra.NoArgs,
 		Short: "List available templates",
-		Run: func(cmd *cobra.Command, _ []string) {
+		RunE: func(cmd *cobra.Command, _ []string) error {
 			filter, err := cmd.Flags().GetString("filter")
 			if err != nil {
-				log.Error().Err(err).Msg("failed to get filter flag")
-				return
+				return err
 			}
 
 			tagsValue, err := cmd.Flags().GetString("tags")
 			if err != nil {
-				log.Error().Err(err).Msg("failed to get tags flag")
-				return
+				return err
 			}
 
 			tags, err := parseTags(tagsValue)
 			if err != nil {
-				log.Fatal().Msgf("%v", err)
+				return err
+			}
+
+			if err := c.app.LoadTemplates(); err != nil {
+				return err
 			}
 
 			tmpl.ListFilteredTemplates(c.app.Templates, filter, tags)
+			return nil
 		},
 	}
 
