@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"context"
 	"io"
 	"os"
 	"path/filepath"
@@ -14,22 +15,31 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// fakeProvider stands in for Docker. It records the IDs it was asked to stop.
+// fakeProvider stands in for Docker. It records the IDs it was asked to
+// start and stop.
 type fakeProvider struct {
 	deployments []provider.ListDeployment
 	startErr    error
 	listErr     error
 	stopErr     error
 	stopped     []string
+	started     []string
+	onStart     func()
 }
 
-func (f *fakeProvider) Name() string               { return "docker-compose" }
-func (f *fakeProvider) Start(*tmpl.Template) error { return f.startErr }
-func (f *fakeProvider) Stop(template *tmpl.Template) error {
+func (f *fakeProvider) Name() string { return "docker-compose" }
+func (f *fakeProvider) Start(_ context.Context, template *tmpl.Template) error {
+	f.started = append(f.started, template.ID)
+	if f.onStart != nil {
+		f.onStart()
+	}
+	return f.startErr
+}
+func (f *fakeProvider) Stop(_ context.Context, template *tmpl.Template) error {
 	f.stopped = append(f.stopped, template.ID)
 	return f.stopErr
 }
-func (f *fakeProvider) List() ([]provider.ListDeployment, error) {
+func (f *fakeProvider) List(context.Context) ([]provider.ListDeployment, error) {
 	return f.deployments, f.listErr
 }
 

@@ -51,7 +51,7 @@ func (c *CLI) newPlaybookRunCommand() *cobra.Command {
 				return fmt.Errorf("provider %s not found", providerName)
 			}
 
-			if err := c.app.LoadTemplates(); err != nil {
+			if err := c.app.LoadTemplates(cmd.Context()); err != nil {
 				return err
 			}
 
@@ -64,6 +64,10 @@ func (c *CLI) newPlaybookRunCommand() *cobra.Command {
 
 			var failed []string
 			for _, templateID := range pb.Templates {
+				if err := cmd.Context().Err(); err != nil {
+					return err
+				}
+
 				template, err := tmpl.GetByID(c.app.Templates, templateID)
 				if err != nil {
 					log.Error().Msgf("skipping '%s': %v", templateID, err)
@@ -72,7 +76,7 @@ func (c *CLI) newPlaybookRunCommand() *cobra.Command {
 				}
 
 				log.Info().Msgf("starting template '%s'", templateID)
-				if err := provider.Start(template); err != nil {
+				if err := provider.Start(cmd.Context(), template); err != nil {
 					log.Error().Msgf("failed to start '%s': %v", templateID, err)
 					failed = append(failed, templateID)
 					continue
@@ -129,7 +133,7 @@ func (c *CLI) newPlaybookStopCommand() *cobra.Command {
 				return fmt.Errorf("provider %s not found", providerName)
 			}
 
-			if err := c.app.LoadTemplates(); err != nil {
+			if err := c.app.LoadTemplates(cmd.Context()); err != nil {
 				return err
 			}
 
@@ -142,8 +146,12 @@ func (c *CLI) newPlaybookStopCommand() *cobra.Command {
 
 			var failed []string
 			for _, templateID := range pb.Templates {
+				if err := cmd.Context().Err(); err != nil {
+					return err
+				}
+
 				log.Info().Msgf("stopping template '%s'", templateID)
-				if err := provider.Stop(&tmpl.Template{ID: templateID}); err != nil {
+				if err := provider.Stop(cmd.Context(), &tmpl.Template{ID: templateID}); err != nil {
 					log.Error().Msgf("failed to stop '%s': %v", templateID, err)
 					failed = append(failed, templateID)
 				}
@@ -175,8 +183,8 @@ func (c *CLI) newPlaybookListCommand() *cobra.Command {
 		Use:   "list",
 		Args:  cobra.NoArgs,
 		Short: "List all available playbooks",
-		RunE: func(_ *cobra.Command, _ []string) error {
-			if err := c.app.LoadTemplates(); err != nil {
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			if err := c.app.LoadTemplates(cmd.Context()); err != nil {
 				return err
 			}
 

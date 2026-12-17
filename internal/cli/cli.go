@@ -2,6 +2,7 @@
 package cli
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"maps"
@@ -88,9 +89,9 @@ func (c *CLI) setupCommands() {
 	c.rootCmd.AddCommand(c.newPlaybookCommand())
 }
 
-// Run executes the CLI and returns any error.
-func (c *CLI) Run() error {
-	return c.rootCmd.Execute()
+// Run executes the CLI and returns any error. Canceling ctx stops the command.
+func (c *CLI) Run(ctx context.Context) error {
+	return c.rootCmd.ExecuteContext(ctx)
 }
 
 // providerNames returns the names of the registered providers, sorted.

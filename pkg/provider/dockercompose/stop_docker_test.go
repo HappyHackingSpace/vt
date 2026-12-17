@@ -8,6 +8,7 @@
 package dockercompose
 
 import (
+	"context"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -54,26 +55,27 @@ volumes:
 	}
 	t.Cleanup(func() { compose("down", "-v") })
 
-	d := NewDockerCompose()
+	d := NewDockerCompose(t.TempDir())
 	for _, state := range []string{"running", "exited"} {
 		compose("up", "-d")
 		if state == "exited" {
 			compose("stop")
 		}
 
-		require.NoError(t, d.Stop(&tmpl.Template{ID: id}), state)
+		require.NoError(t, d.Stop(t.Context(), &tmpl.Template{ID: id}), state)
 		assert.Empty(t, left("ps", "-aq"), "%s: containers", state)
 		assert.Empty(t, left("volume", "ls", "-q"), "%s: volumes", state)
 		assert.Empty(t, left("network", "ls", "-q"), "%s: networks", state)
 	}
 
-	assert.Error(t, d.Stop(&tmpl.Template{ID: id}), "no containers")
+	assert.Error(t, d.Stop(t.Context(), &tmpl.Template{ID: id}), "no containers")
 }
 
 // TestForeignProjectIsNotTouched checks that a Compose project that vt did not
 // start stays out of vt, also when its name looks like the name of a lab: it is
 // not listed, and neither start nor stop removes its containers.
 func TestForeignProjectIsNotTouched(t *testing.T) {
+	repo := t.TempDir()
 	const id = "vt-foreign-test"
 	image := os.Getenv("VT_TEST_IMAGE")
 	if image == "" {
@@ -102,16 +104,16 @@ func TestForeignProjectIsNotTouched(t *testing.T) {
 	before := containers()
 	require.NotEmpty(t, before)
 
-	d := NewDockerCompose()
-	deployments, err := d.List()
+	d := NewDockerCompose(repo)
+	deployments, err := d.List(t.Context())
 	require.NoError(t, err)
 	for _, deployment := range deployments {
 		assert.NotEqual(t, id, deployment.TemplateID)
 	}
 
-	writeLab(t, id, lab)
-	assert.ErrorContains(t, d.Stop(&tmpl.Template{ID: id}), "not started by vt")
-	assert.ErrorContains(t, d.Start(&tmpl.Template{ID: id}), "not started by vt")
+	writeLab(t, repo, id, lab)
+	assert.ErrorContains(t, d.Stop(t.Context(), &tmpl.Template{ID: id}), "not started by vt")
+	assert.ErrorContains(t, d.Start(t.Context(), &tmpl.Template{ID: id}), "not started by vt")
 	assert.Equal(t, before, containers())
 }
 
@@ -126,13 +128,11 @@ func stopContainer(t *testing.T, id string) {
 	}, 10*time.Second, 20*time.Millisecond)
 }
 
-// writeLab writes a template with the given compose file under a temporary home
-// directory, the place where Start looks for it.
-func writeLab(t *testing.T, id, compose string) {
+// writeLab writes a template with the given compose file to the templates
+// repository repo, the place where Start looks for it.
+func writeLab(t *testing.T, repo, id, compose string) {
 	t.Helper()
-	home := t.TempDir()
-	t.Setenv("HOME", home)
-	dir := filepath.Join(home, "vt-templates", "labs", id)
+	dir := filepath.Join(repo, "labs", id)
 	require.NoError(t, os.MkdirAll(dir, 0o750))
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "index.yaml"), []byte(`id: `+id+`
 info: {name: Fixture, author: a, type: Lab, targets: [t], tags: [t]}
@@ -145,13 +145,14 @@ providers: {docker-compose: {path: docker-compose.yaml}}
 // listens: the template publishes a container port only, so Docker picks the
 // host port and List is the only place that knows it.
 func TestStartReportsAddress(t *testing.T) {
+	repo := t.TempDir()
 	const id = "vt-address-test"
 	image := os.Getenv("VT_TEST_IMAGE")
 	if image == "" {
 		image = "busybox"
 	}
 
-	writeLab(t, id, `services:
+	writeLab(t, repo, id, `services:
   web:
     image: `+image+`
     command: ["sleep", "3600"]
@@ -160,12 +161,12 @@ func TestStartReportsAddress(t *testing.T) {
       - "80"
 `)
 
-	d := NewDockerCompose()
+	d := NewDockerCompose(repo)
 	template := &tmpl.Template{ID: id}
-	t.Cleanup(func() { _ = d.Stop(template) })
-	require.NoError(t, d.Start(template))
+	t.Cleanup(func() { _ = d.Stop(context.Background(), template) })
+	require.NoError(t, d.Start(t.Context(), template))
 
-	deployments, err := d.List()
+	deployments, err := d.List(t.Context())
 	require.NoError(t, err)
 	for _, deployment := range deployments {
 		if deployment.TemplateID != id {
@@ -182,6 +183,7 @@ func TestStartReportsAddress(t *testing.T) {
 // that exists locally, and that a stopped lab continues with its files until
 // its image or its compose file changes.
 func TestStartReusesLocalState(t *testing.T) {
+	repo := t.TempDir()
 	const (
 		id         = "vt-reuse-test"
 		localImage = "vt-reuse-test:local" // exists in no registry
@@ -216,41 +218,42 @@ func TestStartReusesLocalState(t *testing.T) {
 	docker("tag", image, localImage)
 	t.Cleanup(func() { docker("rmi", localImage) })
 
-	d := NewDockerCompose()
+	d := NewDockerCompose(repo)
 	template := &tmpl.Template{ID: id}
-	t.Cleanup(func() { _ = d.Stop(template) })
+	t.Cleanup(func() { _ = d.Stop(context.Background(), template) })
 
-	writeLab(t, id, compose("3600"))
-	require.NoError(t, d.Start(template))
+	writeLab(t, repo, id, compose("3600"))
+	require.NoError(t, d.Start(t.Context(), template))
 	first := container()
 	docker("exec", first, "touch", "/progress")
 	stopContainer(t, first)
 
-	require.NoError(t, d.Start(template))
+	require.NoError(t, d.Start(t.Context(), template))
 	assert.Equal(t, first, container(), "same container")
 	docker("exec", first, "ls", "/progress")
 
 	docker("commit", first, localImage) // same tag, other image
 	stopContainer(t, first)
-	require.NoError(t, d.Start(template))
+	require.NoError(t, d.Start(t.Context(), template))
 	second := container()
 	assert.NotEqual(t, first, second, "new container after an image change")
 
 	stopContainer(t, second)
-	writeLab(t, id, compose("3601"))
-	require.NoError(t, d.Start(template))
+	writeLab(t, repo, id, compose("3601"))
+	require.NoError(t, d.Start(t.Context(), template))
 	assert.NotEqual(t, second, container(), "new container after a compose change")
 }
 
 // TestStartKeepsBuiltLab checks that a stopped lab that builds its image also
 // keeps its container: the build must give the same image ID each time.
 func TestStartKeepsBuiltLab(t *testing.T) {
+	repo := t.TempDir()
 	const id = "vt-build-test"
 	image := os.Getenv("VT_TEST_IMAGE")
 	if image == "" {
 		image = "busybox"
 	}
-	writeLab(t, id, `services:
+	writeLab(t, repo, id, `services:
   web:
     build:
       dockerfile_inline: |
@@ -267,17 +270,17 @@ func TestStartKeepsBuiltLab(t *testing.T) {
 		return strings.TrimSpace(string(out))
 	}
 
-	d := NewDockerCompose()
+	d := NewDockerCompose(repo)
 	template := &tmpl.Template{ID: id}
 	t.Cleanup(func() {
-		_ = d.Stop(template)
+		_ = d.Stop(context.Background(), template)
 		_ = exec.Command("docker", "rmi", id+"-web").Run()
 	})
 
-	require.NoError(t, d.Start(template))
+	require.NoError(t, d.Start(t.Context(), template))
 	first := container()
 	stopContainer(t, first)
 
-	require.NoError(t, d.Start(template))
+	require.NoError(t, d.Start(t.Context(), template))
 	assert.Equal(t, first, container())
 }

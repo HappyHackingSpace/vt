@@ -39,12 +39,12 @@ func (c *CLI) newTemplateCommand() *cobra.Command {
 			}
 
 			if update {
-				if err := tmpl.SyncTemplates(c.app.Config.TemplatesPath); err != nil {
+				if err := tmpl.SyncTemplates(cmd.Context(), c.app.Config.TemplatesPath); err != nil {
 					return err
 				}
 			}
 
-			if err := c.app.LoadTemplates(); err != nil {
+			if err := c.app.LoadTemplates(cmd.Context()); err != nil {
 				return err
 			}
 

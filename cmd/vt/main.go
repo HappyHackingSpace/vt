@@ -2,6 +2,11 @@
 package main
 
 import (
+	"context"
+	"os"
+	"os/signal"
+	"syscall"
+
 	"github.com/happyhackingspace/vt/internal/app"
 	"github.com/happyhackingspace/vt/internal/cli"
 	"github.com/happyhackingspace/vt/internal/logger"
@@ -15,9 +20,17 @@ func main() {
 	appLogger := logger.NewWithLevel(cfg.LogLevel)
 	logger.SetGlobal(appLogger)
 
-	application := app.NewApp(registry.NewProviders(), cfg)
+	application := app.NewApp(registry.NewProviders(cfg.TemplatesPath), cfg)
 
-	if err := cli.New(application).Run(); err != nil {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	// The first signal cancels the command, which then cleans up. The second one
+	// ends the process at once.
+	context.AfterFunc(ctx, stop)
+
+	if err := cli.New(application).Run(ctx); err != nil {
+		if ctx.Err() != nil {
+			log.Fatal().Msgf("interrupted: %v", err)
+		}
 		log.Fatal().Msgf("%v", err)
 	}
 }

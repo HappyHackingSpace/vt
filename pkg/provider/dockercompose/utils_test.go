@@ -33,10 +33,8 @@ func TestBindLoopback(t *testing.T) {
 // and a port without one is bound to 127.0.0.1.
 func TestLoadComposeProjectBindsLoopback(t *testing.T) {
 	const id = "vt-fixture"
-	home := t.TempDir()
-	t.Setenv("HOME", home)
-
-	dir := filepath.Join(home, "vt-templates", "labs", id)
+	repo := t.TempDir()
+	dir := filepath.Join(repo, "labs", id)
 	require.NoError(t, os.MkdirAll(dir, 0o750))
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "index.yaml"), []byte(`id: `+id+`
 info:
@@ -64,7 +62,7 @@ providers:
       - "10.0.0.5:8081:80"
 `), 0o600))
 
-	project, err := loadComposeProject(tmpl.Template{ID: id})
+	project, err := loadComposeProject(t.Context(), tmpl.Template{ID: id}, repo)
 	require.NoError(t, err)
 
 	assert.Equal(t, id, project.Name)

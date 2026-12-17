@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"context"
 	"errors"
 	"io"
 	"os"
@@ -164,4 +165,17 @@ func TestNoHomeDirectory(t *testing.T) {
 	root := newRootAt(app.DefaultConfig().TemplatesPath, fake)
 	root.SetArgs([]string{"stop", "--id", "vt-a"})
 	assert.NoError(t, root.Execute())
+}
+
+// TestPlaybookStopsWhenInterrupted checks that Ctrl-C ends the whole playbook
+// and not only the template that starts at that moment.
+func TestPlaybookStopsWhenInterrupted(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	fake := &fakeProvider{onStart: cancel, startErr: context.Canceled}
+	root := newRoot(t, fake)
+	root.SetArgs([]string{"playbook", "run", "--id", "vt-pb-1"})
+
+	assert.ErrorIs(t, root.ExecuteContext(ctx), context.Canceled)
+	assert.Equal(t, []string{"vt-a"}, fake.started)
 }

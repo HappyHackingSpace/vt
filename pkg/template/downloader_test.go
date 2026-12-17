@@ -1,6 +1,8 @@
 package template
 
 import (
+	"context"
+	"net"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -25,7 +27,7 @@ func TestSyncTemplatesKeepsForeignFiles(t *testing.T) {
 	file := filepath.Join(repo, "notes.txt")
 	assert.NoError(t, os.WriteFile(file, []byte("mine"), 0600))
 
-	assert.ErrorContains(t, SyncTemplates(repo), "not a git repository")
+	assert.ErrorContains(t, SyncTemplates(t.Context(), repo), "not a git repository")
 	assert.FileExists(t, file)
 }
 
@@ -72,7 +74,7 @@ func TestSyncTemplatesUpdatesShallowClone(t *testing.T) {
 	assert.NoError(t, os.WriteFile(filepath.Join(clone, "untracked"), nil, 0600))
 
 	for range 2 { // the second update has nothing to do
-		require.NoError(t, SyncTemplates(clone))
+		require.NoError(t, SyncTemplates(t.Context(), clone))
 
 		repo, err := git.PlainOpen(clone)
 		require.NoError(t, err)
@@ -93,7 +95,7 @@ func TestSyncTemplatesKeepsLocalWork(t *testing.T) {
 	t.Run("commit", func(t *testing.T) {
 		clone, _ := cloneBehind(t)
 		local := commitFile(t, clone, "mine", "1")
-		assert.ErrorContains(t, SyncTemplates(clone), "local commits")
+		assert.ErrorContains(t, SyncTemplates(t.Context(), clone), "local commits")
 
 		repo, err := git.PlainOpen(clone)
 		require.NoError(t, err)
@@ -116,7 +118,7 @@ func TestSyncTemplatesKeepsLocalWork(t *testing.T) {
 				require.NoError(t, err)
 			}
 
-			assert.ErrorContains(t, SyncTemplates(clone), "uncommitted changes")
+			assert.ErrorContains(t, SyncTemplates(t.Context(), clone), "uncommitted changes")
 			content, err := os.ReadFile(file) // #nosec G304 -- test file
 			require.NoError(t, err)
 			assert.Equal(t, "mine", string(content))
@@ -138,7 +140,7 @@ func TestSyncTemplatesCompletesInterruptedClone(t *testing.T) {
 	_, err = repo.CreateRemote(&config.RemoteConfig{Name: "origin", URLs: []string{upstream}})
 	require.NoError(t, err)
 
-	require.NoError(t, SyncTemplates(clone))
+	require.NoError(t, SyncTemplates(t.Context(), clone))
 	head, err := repo.Head()
 	require.NoError(t, err)
 	assert.Equal(t, want, head.Hash())
@@ -153,4 +155,24 @@ func TestWithoutCredentials(t *testing.T) {
 	for _, unchanged := range []string{address, "git@example.com:a/b.git", "/srv/templates"} {
 		assert.Equal(t, unchanged, withoutCredentials(unchanged))
 	}
+}
+
+// TestSyncTemplatesStopsWhenInterrupted checks that Ctrl-C reaches the download:
+// vt catches the signal, so a download that ignores it could not be stopped.
+func TestSyncTemplatesStopsWhenInterrupted(t *testing.T) {
+	listener, err := net.Listen("tcp", "127.0.0.1:0") // accepts and never answers
+	require.NoError(t, err)
+	defer listener.Close() //nolint:errcheck
+
+	clone := t.TempDir()
+	repo, err := git.PlainInit(clone, false)
+	require.NoError(t, err)
+	_, err = repo.CreateRemote(&config.RemoteConfig{Name: "origin", URLs: []string{"http://" + listener.Addr().String() + "/x"}})
+	require.NoError(t, err)
+
+	ctx, cancel := context.WithTimeout(t.Context(), 200*time.Millisecond)
+	defer cancel()
+	start := time.Now()
+	assert.ErrorIs(t, SyncTemplates(ctx, clone), context.DeadlineExceeded)
+	assert.Less(t, time.Since(start), 10*time.Second)
 }

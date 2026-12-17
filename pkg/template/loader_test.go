@@ -117,7 +117,7 @@ func TestLoadRepo_SkipsInvalidEntries(t *testing.T) {
 	createTestPlaybook(t, playbooks, "vt-pb-1", []string{"vt-good"})
 	createTestPlaybook(t, playbooks, "not-a-playbook-id", []string{"vt-good"})
 
-	templates, pbs, err := LoadRepo(repo)
+	templates, pbs, err := LoadRepo(t.Context(), repo)
 	assert.NoError(t, err)
 	assert.Len(t, templates, 1)
 	assert.Contains(t, templates, "vt-good")
@@ -145,7 +145,7 @@ func TestLoadRepo_DuplicateIDKeepsFirst(t *testing.T) {
 				assert.NoError(t, os.WriteFile(filepath.Join(path, "vt-dup", "docker-compose.yaml"), nil, 0600))
 			}
 
-			templates, _, err := LoadRepo(repo)
+			templates, _, err := LoadRepo(t.Context(), repo)
 			assert.NoError(t, err)
 			assert.Equal(t, dirs[0], templates["vt-dup"].Info.Description)
 
@@ -165,7 +165,7 @@ func TestSymlinkDoesNotHideSiblings(t *testing.T) {
 	assert.NoError(t, os.WriteFile(filepath.Join(group, "vt-z", "docker-compose.yaml"), nil, 0600))
 	assert.NoError(t, os.Symlink(os.DevNull, filepath.Join(group, "a-link")))
 
-	templates, _, err := LoadRepo(repo)
+	templates, _, err := LoadRepo(t.Context(), repo)
 	assert.NoError(t, err)
 	assert.Contains(t, templates, "vt-z")
 
@@ -188,7 +188,7 @@ func TestLoadRepo_TemplatesOnly(t *testing.T) {
 	assert.NoError(t, os.MkdirAll(subgroup, 0750))
 	createTestTemplate(t, subgroup, "vt-template-c")
 
-	templates, playbooks, err := LoadRepo(tempDir)
+	templates, playbooks, err := LoadRepo(t.Context(), tempDir)
 	assert.NoError(t, err)
 	assert.Len(t, templates, 3)
 	assert.Contains(t, templates, "vt-template-a")
@@ -208,7 +208,7 @@ func TestLoadRepo_WithPlaybooks(t *testing.T) {
 	pbDir := filepath.Join(tempDir, playbooksDirName)
 	createTestPlaybook(t, pbDir, "vt-pb-001", []string{"vt-template-a", "vt-template-b"})
 
-	templates, playbooks, err := LoadRepo(tempDir)
+	templates, playbooks, err := LoadRepo(t.Context(), tempDir)
 	assert.NoError(t, err)
 	assert.Len(t, templates, 2)
 	assert.Len(t, playbooks, 1)
@@ -226,7 +226,7 @@ func TestLoadRepo_SkipsHiddenDirs(t *testing.T) {
 	assert.NoError(t, os.MkdirAll(hidden, 0750))
 	createTestTemplate(t, hidden, "vt-hidden-template")
 
-	templates, _, err := LoadRepo(tempDir)
+	templates, _, err := LoadRepo(t.Context(), tempDir)
 	assert.NoError(t, err)
 	assert.Len(t, templates, 1)
 	assert.Contains(t, templates, "vt-visible-template")
@@ -269,7 +269,7 @@ post-install: ["\e[2Jfake"]
 	assert.NoError(t, os.Mkdir(filepath.Join(labs, "vt-index-link"), 0750))
 	assert.NoError(t, os.Symlink(filepath.Join(outside, "vt-index-link", "index.yaml"), filepath.Join(labs, "vt-index-link", "index.yaml")))
 
-	templates, playbooks, err := LoadRepo(repo)
+	templates, playbooks, err := LoadRepo(t.Context(), repo)
 	assert.NoError(t, err)
 	assert.Equal(t, []string{"vt-compose-link", "vt-good"}, slices.Sorted(maps.Keys(templates)))
 	assert.Empty(t, playbooks)

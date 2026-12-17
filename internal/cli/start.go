@@ -34,7 +34,7 @@ func (c *CLI) newStartCommand() *cobra.Command {
 				return fmt.Errorf("provider %s not found", providerName)
 			}
 
-			if err := c.app.LoadTemplates(); err != nil {
+			if err := c.app.LoadTemplates(cmd.Context()); err != nil {
 				return err
 			}
 
@@ -43,7 +43,7 @@ func (c *CLI) newStartCommand() *cobra.Command {
 				return err
 			}
 
-			err = prov.Start(template)
+			err = prov.Start(cmd.Context(), template)
 			if err != nil {
 				return err
 			}
@@ -59,7 +59,7 @@ func (c *CLI) newStartCommand() *cobra.Command {
 
 			// Docker picks the host port of most labs, so only the running
 			// deployment knows its address.
-			deployments, err := prov.List()
+			deployments, err := prov.List(cmd.Context())
 			if err != nil {
 				log.Warn().Msgf("cannot read the address, run 'vt ps': %v", err)
 				return nil

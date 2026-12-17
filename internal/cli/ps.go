@@ -18,7 +18,7 @@ func (c *CLI) newPsCommand() *cobra.Command {
 		Use:   "ps",
 		Args:  cobra.NoArgs,
 		Short: "List deployments and their status",
-		RunE: func(_ *cobra.Command, _ []string) error {
+		RunE: func(cmd *cobra.Command, _ []string) error {
 			t := table.NewWriter()
 			t.SetStyle(table.StyleDefault)
 			t.SetOutputMirror(os.Stdout)
@@ -27,7 +27,7 @@ func (c *CLI) newPsCommand() *cobra.Command {
 			var errs error
 			count := 0
 			for _, provider := range c.app.Providers {
-				deployments, err := provider.List()
+				deployments, err := provider.List(cmd.Context())
 				if err != nil {
 					errs = errors.Join(errs, fmt.Errorf("failed to list deployments from %s: %w", provider.Name(), err))
 					continue
