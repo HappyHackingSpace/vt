@@ -13,7 +13,8 @@ import (
 func (c *CLI) newPsCommand() *cobra.Command {
 	return &cobra.Command{
 		Use:   "ps",
-		Short: "List running deployments and their status",
+		Args:  cobra.NoArgs,
+		Short: "List deployments and their status",
 		Run: func(_ *cobra.Command, _ []string) {
 			t := table.NewWriter()
 			t.SetStyle(table.StyleDefault)
@@ -40,7 +41,7 @@ func (c *CLI) newPsCommand() *cobra.Command {
 			}
 
 			if count == 0 {
-				log.Info().Msg("there is no running environment")
+				log.Info().Msg("there is no deployment")
 				return
 			}
 

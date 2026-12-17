@@ -145,21 +145,17 @@ func runComposeUp(dockerCli command.Cli, project *types.Project) error {
 	return nil
 }
 
-func runComposeDown(dockerCli command.Cli, project *types.Project) error {
+// runComposeDown removes a project by name. Compose rebuilds the project from
+// the labels of its resources, so the compose file is not needed.
+func runComposeDown(dockerCli command.Cli, projectName string) error {
 	composeService := compose.NewComposeService(dockerCli)
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
 	defer cancel()
 
-	err := composeService.Down(ctx, project.Name, api.DownOptions{
-		Project:       project,
+	return composeService.Down(ctx, projectName, api.DownOptions{
 		RemoveOrphans: true,
 		Volumes:       true,
 	})
-	if err != nil {
-		return err
-	}
-
-	return nil
 }
 
 func runComposeStats(dockerCli command.Cli, project *types.Project) (bool, error) {

@@ -13,7 +13,13 @@ import (
 func (c *CLI) newPlaybookCommand() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "playbook",
+		Args:  cobra.NoArgs,
 		Short: "Manage and run playbooks (collections of templates)",
+		// Without a run function cobra prints help and exits 0 before it
+		// checks Args, so a mistyped subcommand would pass silently.
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			return cmd.Help()
+		},
 	}
 
 	cmd.AddCommand(c.newPlaybookRunCommand())
@@ -26,6 +32,7 @@ func (c *CLI) newPlaybookCommand() *cobra.Command {
 func (c *CLI) newPlaybookRunCommand() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "run",
+		Args:  cobra.NoArgs,
 		Short: "Run all templates defined in a playbook file",
 		Run: func(cmd *cobra.Command, _ []string) {
 			playbookID, err := cmd.Flags().GetString("id")
@@ -97,6 +104,7 @@ func (c *CLI) newPlaybookRunCommand() *cobra.Command {
 func (c *CLI) newPlaybookStopCommand() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "stop",
+		Args:  cobra.NoArgs,
 		Short: "Stop all templates defined in a playbook",
 		Run: func(cmd *cobra.Command, _ []string) {
 			playbookID, err := cmd.Flags().GetString("id")
@@ -123,15 +131,8 @@ func (c *CLI) newPlaybookStopCommand() *cobra.Command {
 
 			var failed []string
 			for _, templateID := range pb.Templates {
-				template, err := tmpl.GetByID(c.app.Templates, templateID)
-				if err != nil {
-					log.Error().Msgf("skipping '%s': %v", templateID, err)
-					failed = append(failed, templateID)
-					continue
-				}
-
 				log.Info().Msgf("stopping template '%s'", templateID)
-				if err := provider.Stop(template); err != nil {
+				if err := provider.Stop(&tmpl.Template{ID: templateID}); err != nil {
 					log.Error().Msgf("failed to stop '%s': %v", templateID, err)
 					failed = append(failed, templateID)
 				}
@@ -160,6 +161,7 @@ func (c *CLI) newPlaybookStopCommand() *cobra.Command {
 func (c *CLI) newPlaybookListCommand() *cobra.Command {
 	return &cobra.Command{
 		Use:   "list",
+		Args:  cobra.NoArgs,
 		Short: "List all available playbooks",
 		Run: func(_ *cobra.Command, _ []string) {
 			tmpl.ListPlaybooks(c.app.Playbooks)

@@ -10,6 +10,7 @@ import (
 func (c *CLI) newTemplateCommand() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "template",
+		Args:  cobra.NoArgs,
 		Short: "template operations",
 		Run: func(cmd *cobra.Command, _ []string) {
 			list, err := cmd.Flags().GetBool("list")
@@ -54,13 +55,11 @@ func (c *CLI) newTemplateCommand() *cobra.Command {
 
 			if update {
 				if err := tmpl.SyncTemplates(c.app.Config.TemplatesPath); err != nil {
-					log.Error().Err(err).Msg("failed to sync templates")
-					return
+					log.Fatal().Err(err).Msg("failed to sync templates")
 				}
 				templates, playbooks, err := tmpl.LoadRepo(c.app.Config.TemplatesPath)
 				if err != nil {
-					log.Error().Err(err).Msg("failed to reload templates")
-					return
+					log.Fatal().Err(err).Msg("failed to reload templates")
 				}
 				c.app.Templates = templates
 				c.app.Playbooks = playbooks
