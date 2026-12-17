@@ -7,6 +7,7 @@ on:
       - dev
   pull_request:
     branches:
+      - main
       - dev
   workflow_dispatch:
 
@@ -35,3 +36,21 @@ jobs:
         with:
           trufflehog-base: "${{ github.event.pull_request.base.sha || github.event.before }}"
           trufflehog-head: "${{ github.event.pull_request.head.sha || github.sha }}"
+
+  test:
+    name: "Test"
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: ./.github/actions/setup-go
+
+      - name: Build
+        run: go build ./...
+
+      - name: Test
+        run: go test -race ./...
+
+      # Starts and removes real containers, so it needs the Docker daemon of the runner.
+      - name: Test against Docker
+        run: go test -tags docker ./pkg/provider/dockercompose/

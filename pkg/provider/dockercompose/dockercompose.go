@@ -99,30 +99,6 @@ func (d *DockerCompose) Stop(template *tmpl.Template) error {
 	return runComposeDown(dockerCli, projectName)
 }
 
-// Status returns status the vulnerable target environment using Docker Compose.
-func (d *DockerCompose) Status(template *tmpl.Template) (string, error) {
-	dockerCli, err := createDockerCLI()
-	if err != nil {
-		return "unknown", err
-	}
-
-	project, err := loadComposeProject(*template)
-	if err != nil {
-		return "unknown", err
-	}
-
-	running, err := runComposeStats(dockerCli, project)
-	if err != nil {
-		return "unknown", err
-	}
-
-	if !running {
-		return "unknown", err
-	}
-
-	return "running", err
-}
-
 // stackStatus summarizes the container states of one deployment: "running"
 // when every container runs, "exited" when none does, "degraded" otherwise.
 func stackStatus(containers []api.ContainerSummary) string {
@@ -166,8 +142,8 @@ func (d *DockerCompose) List() ([]provider.ListDeployment, error) {
 		}
 
 		// Read template ID from container label (most reliable)
-		// Falls back to project name conversion for older containers
-		templateID := toTemplateID(stack.Name)
+		// Falls back to the project name for older containers
+		templateID := stack.Name
 		for _, c := range containers {
 			if id, ok := c.Labels["vt.template-id"]; ok {
 				templateID = id
@@ -195,6 +171,7 @@ func (d *DockerCompose) List() ([]provider.ListDeployment, error) {
 			TemplateID:   templateID,
 			Status:       status,
 			CreatedAt:    createdAt,
+			Addresses:    publishedAddresses(containers),
 		})
 	}
 

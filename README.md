@@ -115,9 +115,9 @@ vt start --id vt-dvwa
 
 | Command | Description |
 |---------|-------------|
-| `vt start --id <template-id>` | Start a vulnerable environment |
+| `vt start --id <template-id>` | Start a vulnerable environment and print where it listens |
 | `vt stop --id <template-id>` | Stop an environment |
-| `vt ps` | List all environments with their status (`running`, `degraded`, `exited`) |
+| `vt ps` | List all environments with their status (`running`, `degraded`, `exited`) and addresses |
 | `vt inspect --id <template-id>` | Show full details for a template |
 
 **Playbooks**
@@ -145,7 +145,8 @@ vt template --list --filter sqli
 # List templates tagged sqli or xss whose ID or name contains "dvwa"
 vt list --filter dvwa --tags sqli,xss
 
-# Start DVWA (Damn Vulnerable Web App)
+# Start DVWA (Damn Vulnerable Web App); the last lines show the address,
+# for example "127.0.0.1:32768 -> 80/tcp (web)"
 vt start --id vt-dvwa
 
 # Inspect a template — see CVE, CVSS, CWE, PoC, and remediation steps

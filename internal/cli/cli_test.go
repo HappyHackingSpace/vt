@@ -50,3 +50,18 @@ func TestParseTags(t *testing.T) {
 		assert.Error(t, err, "%q", value)
 	}
 }
+
+// TestCommandsRejectEmptyID checks that an empty --id fails before the command
+// runs: a script that passes an unset variable must not get exit code 0.
+func TestCommandsRejectEmptyID(t *testing.T) {
+	root := New(app.NewApp(nil, nil, nil, app.DefaultConfig())).rootCmd
+	root.SetOut(io.Discard)
+	root.SetErr(io.Discard)
+
+	for _, command := range [][]string{{"start"}, {"stop"}, {"inspect"}, {"playbook", "run"}, {"playbook", "stop"}} {
+		for _, id := range []string{"", " "} {
+			root.SetArgs(append(command, "--id", id))
+			assert.ErrorContains(t, root.Execute(), "--id is empty", "%v %q", command, id)
+		}
+	}
+}

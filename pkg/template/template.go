@@ -74,11 +74,6 @@ func (t Template) String() string {
 	return tw.Render()
 }
 
-// ListTemplates displays all available templates in a table format.
-func ListTemplates(templates map[string]Template) {
-	ListTemplatesWithFilter(templates, "")
-}
-
 // ListTemplatesWithFilter displays templates in a table format, optionally filtered by tag.
 func ListTemplatesWithFilter(templates map[string]Template, filterTag string) {
 	t := table.NewWriter()

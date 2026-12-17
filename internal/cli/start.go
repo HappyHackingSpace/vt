@@ -2,8 +2,10 @@ package cli
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
+	"github.com/happyhackingspace/vt/pkg/provider"
 	tmpl "github.com/happyhackingspace/vt/pkg/template"
 	"github.com/rs/zerolog/log"
 	"github.com/spf13/cobra"
@@ -12,9 +14,10 @@ import (
 // newStartCommand creates the start command.
 func (c *CLI) newStartCommand() *cobra.Command {
 	cmd := &cobra.Command{
-		Use:   "start",
-		Args:  cobra.NoArgs,
-		Short: "Runs selected template on chosen provider",
+		Use:     "start",
+		Args:    cobra.NoArgs,
+		PreRunE: requireID,
+		Short:   "Runs selected template on chosen provider",
 		Run: func(cmd *cobra.Command, _ []string) {
 			providerName, err := cmd.Flags().GetString("provider")
 			if err != nil {
@@ -26,14 +29,7 @@ func (c *CLI) newStartCommand() *cobra.Command {
 				log.Fatal().Msgf("%v", err)
 			}
 
-			if len(templateID) == 0 {
-				if err := cmd.Help(); err != nil {
-					log.Fatal().Msgf("%v", err)
-				}
-				return
-			}
-
-			provider, ok := c.app.GetProvider(providerName)
+			prov, ok := c.app.GetProvider(providerName)
 			if !ok {
 				log.Fatal().Msgf("provider %s not found", providerName)
 			}
@@ -43,7 +39,7 @@ func (c *CLI) newStartCommand() *cobra.Command {
 				log.Fatal().Msgf("%v", err)
 			}
 
-			err = provider.Start(template)
+			err = prov.Start(template)
 			if err != nil {
 				log.Fatal().Msgf("%v", err)
 			}
@@ -56,6 +52,28 @@ func (c *CLI) newStartCommand() *cobra.Command {
 			}
 
 			log.Info().Msgf("%s template is running on %s", templateID, providerName)
+
+			// Docker picks the host port of most labs, so only the running
+			// deployment knows its address.
+			deployments, err := prov.List()
+			if err != nil {
+				log.Warn().Msgf("cannot read the address, run 'vt ps': %v", err)
+				return
+			}
+			// List leaves out a deployment whose containers it cannot read.
+			i := slices.IndexFunc(deployments, func(d provider.ListDeployment) bool {
+				return d.TemplateID == templateID
+			})
+			if i < 0 {
+				log.Warn().Msg("cannot read the address, run 'vt ps'")
+				return
+			}
+			if len(deployments[i].Addresses) == 0 {
+				log.Info().Msg("the template publishes no port")
+			}
+			for _, address := range deployments[i].Addresses {
+				fmt.Printf("  %s\n", address)
+			}
 		},
 	}
 

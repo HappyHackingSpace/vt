@@ -67,3 +67,61 @@ volumes:
 
 	assert.Error(t, d.Stop(&tmpl.Template{ID: id}), "no containers")
 }
+
+// TestStartReportsAddress checks that a started deployment reports where it
+// listens: the template publishes a container port only, so Docker picks the
+// host port and List is the only place that knows it.
+func TestStartReportsAddress(t *testing.T) {
+	const id = "vt-address-test"
+	image := os.Getenv("VT_TEST_IMAGE")
+	if image == "" {
+		image = "busybox"
+	}
+
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	dir := filepath.Join(home, "vt-templates", "labs", id)
+	require.NoError(t, os.MkdirAll(dir, 0o750))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "index.yaml"), []byte(`id: `+id+`
+info:
+  name: Fixture
+  author: testauthor
+  description: Test description
+  type: Lab
+  targets:
+    - test
+  tags:
+    - test
+providers:
+  docker-compose:
+    path: "docker-compose.yaml"
+`), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "docker-compose.yaml"), []byte(`services:
+  web:
+    image: `+image+`
+    command: ["sleep", "3600"]
+    stop_grace_period: 1s
+    ports:
+      - "80"
+`), 0o600))
+
+	d := NewDockerCompose()
+	template := &tmpl.Template{
+		ID:        id,
+		Providers: map[string]tmpl.ProviderConfig{"docker-compose": {Path: "docker-compose.yaml"}},
+	}
+	t.Cleanup(func() { _ = d.Stop(template) })
+	require.NoError(t, d.Start(template))
+
+	deployments, err := d.List()
+	require.NoError(t, err)
+	for _, deployment := range deployments {
+		if deployment.TemplateID != id {
+			continue
+		}
+		require.Len(t, deployment.Addresses, 1)
+		assert.Regexp(t, `^127\.0\.0\.1:\d+ -> 80/tcp \(web\)$`, deployment.Addresses[0])
+		return
+	}
+	t.Fatalf("deployment %s is not listed", id)
+}

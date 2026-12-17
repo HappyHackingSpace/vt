@@ -2,6 +2,10 @@ package dockercompose
 
 import (
 	"context"
+	"fmt"
+	"net"
+	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -158,29 +162,6 @@ func runComposeDown(dockerCli command.Cli, projectName string) error {
 	})
 }
 
-func runComposeStats(dockerCli command.Cli, project *types.Project) (bool, error) {
-	composeService := compose.NewComposeService(dockerCli)
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
-	defer cancel()
-
-	summary, err := composeService.Ps(ctx, project.Name, api.PsOptions{
-		Project: project,
-		All:     true,
-	})
-
-	if err != nil {
-		return false, err
-	}
-
-	for i := 0; i < len(summary); i++ {
-		if summary[i].State != "running" {
-			return false, nil
-		}
-	}
-
-	return true, nil
-}
-
 const vtProjectPrefix = "vt-"
 
 // toProjectName converts a template ID to a Docker Compose project name.
@@ -189,11 +170,6 @@ const vtProjectPrefix = "vt-"
 //   - "mytemplate"   → "vt-mytemplate"
 func toProjectName(templateID string) string {
 	return vtProjectPrefix + strings.TrimPrefix(templateID, vtProjectPrefix)
-}
-
-// toTemplateID extracts the template ID from a Docker Compose project name.
-func toTemplateID(projectName string) string {
-	return projectName
 }
 
 // listVTProjects lists all running vt projects via Docker API.
@@ -224,4 +200,26 @@ func getProjectContainers(dockerCli command.Cli, projectName string) ([]api.Cont
 	defer cancel()
 
 	return composeService.Ps(ctx, projectName, api.PsOptions{All: true})
+}
+
+// publishedAddresses returns where the containers listen on the host, sorted,
+// one entry for each published port:
+//
+//	127.0.0.1:32768 -> 80/tcp (web)
+//
+// A port that is exposed but not published has no host port and is left out.
+func publishedAddresses(containers []api.ContainerSummary) []string {
+	var addresses []string
+	for _, c := range containers {
+		for _, p := range c.Publishers {
+			if p.PublishedPort == 0 {
+				continue
+			}
+			addresses = append(addresses, fmt.Sprintf("%s -> %d/%s (%s)",
+				net.JoinHostPort(p.URL, strconv.Itoa(p.PublishedPort)), p.TargetPort, p.Protocol, c.Service))
+		}
+	}
+
+	slices.Sort(addresses)
+	return slices.Compact(addresses)
 }
