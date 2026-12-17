@@ -18,6 +18,16 @@ We welcome contributions from everyone! Here's how you can contribute:
     - Include a clear description of what your contribution adds
     - Reference any related issues
 
+### Releasing (maintainers)
+
+Every release has a codename. The release workflow reads it from `CODENAMES` and stops when the tag has no line there.
+
+1. Choose a codename: one word, Kurdish or English, that fits a tool for vulnerable targets. Add a line `<tag> <name>` to `CODENAMES`, for example `v0.0.13 Kemîn  # Kurdish: ambush`.
+2. Merge that change to `main`.
+3. Tag the merged commit and push the tag: `git tag v0.0.13 upstream/main && git push upstream v0.0.13`.
+
+The workflow creates the release with the title `v0.0.13 "Kemîn"` and uploads the binaries.
+
 ### Reporting Issues
 If you find a bug or have a suggestion, please open an issue describing the problem or enhancement.
 
