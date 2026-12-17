@@ -18,14 +18,21 @@ type Config struct {
 	NoColor    bool
 }
 
-// DefaultConfig returns the default logger configuration.
+// DefaultConfig returns the default logger configuration. Logs go to stderr, so
+// that stdout holds only the output of the command.
 func DefaultConfig() *Config {
 	return &Config{
 		Level:      "info",
-		Output:     os.Stdout,
+		Output:     os.Stderr,
 		TimeFormat: time.TimeOnly,
-		NoColor:    false,
+		NoColor:    !IsTerminal(os.Stderr),
 	}
+}
+
+// IsTerminal reports whether file is a terminal and not a regular file or a pipe.
+func IsTerminal(file *os.File) bool {
+	info, err := file.Stat()
+	return err == nil && info.Mode()&os.ModeCharDevice != 0
 }
 
 // New creates a new zerolog.Logger with the given configuration.
@@ -69,17 +76,4 @@ func NewWithLevel(level string) zerolog.Logger {
 // be called once at application startup.
 func SetGlobal(logger zerolog.Logger) {
 	log.Logger = logger
-}
-
-// InitWithLevel initializes the global logger with the specified verbosity level.
-// Deprecated: Use New() or NewWithLevel() with SetGlobal() instead.
-func InitWithLevel(verbosityLevel string) {
-	logger := NewWithLevel(verbosityLevel)
-	SetGlobal(logger)
-}
-
-// Init initializes the global logger with the default info level.
-// Deprecated: Use New() or NewWithLevel() with SetGlobal() instead.
-func Init() {
-	InitWithLevel("info")
 }

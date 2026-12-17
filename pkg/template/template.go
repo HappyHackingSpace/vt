@@ -2,10 +2,12 @@ package template
 
 import (
 	"fmt"
+	"maps"
+	"os"
+	"slices"
 	"strings"
 
 	"github.com/jedib0t/go-pretty/v6/table"
-	"os"
 )
 
 // Template represents a vulnerable target environment configuration.
@@ -74,7 +76,8 @@ func (t Template) String() string {
 	return tw.Render()
 }
 
-// ListTemplatesWithFilter displays templates in a table format, optionally filtered by tag.
+// ListTemplatesWithFilter displays templates in a table format, optionally
+// filtered by a part of a tag, sorted by ID.
 func ListTemplatesWithFilter(templates map[string]Template, filterTag string) {
 	t := table.NewWriter()
 	t.SetStyle(table.StyleDefault)
@@ -82,7 +85,7 @@ func ListTemplatesWithFilter(templates map[string]Template, filterTag string) {
 	t.AppendHeader(table.Row{"ID", "Name", "Author", "Targets", "Type", "Tags"})
 
 	count := 0
-	for _, tmpl := range templates {
+	for _, tmpl := range GetFiltered(templates, "", nil) {
 		if filterTag != "" {
 			hasTag := false
 			for _, tag := range tmpl.Info.Tags {
@@ -139,8 +142,8 @@ func formatPoc(poc map[string]any) string {
 		return ""
 	}
 	var parts []string
-	for key, value := range poc {
-		parts = append(parts, fmt.Sprintf("%s: %s", key, formatPocValue(value)))
+	for _, key := range slices.Sorted(maps.Keys(poc)) {
+		parts = append(parts, fmt.Sprintf("%s: %s", key, formatPocValue(poc[key])))
 	}
 	return strings.Join(parts, "\n")
 }
@@ -157,8 +160,8 @@ func formatPocValue(v any) string {
 		return strings.Join(val, ", ")
 	case map[string]any:
 		var nested []string
-		for k, nv := range val {
-			nested = append(nested, fmt.Sprintf("%s=%v", k, nv))
+		for _, k := range slices.Sorted(maps.Keys(val)) {
+			nested = append(nested, fmt.Sprintf("%s=%v", k, val[k]))
 		}
 		return "{" + strings.Join(nested, ", ") + "}"
 	default:
@@ -167,14 +170,7 @@ func formatPocValue(v any) string {
 }
 
 func formatProviders(providers map[string]ProviderConfig) string {
-	if len(providers) == 0 {
-		return ""
-	}
-	names := make([]string, 0, len(providers))
-	for name := range providers {
-		names = append(names, name)
-	}
-	return strings.Join(names, "\n")
+	return strings.Join(slices.Sorted(maps.Keys(providers)), "\n")
 }
 
 func formatList(items []string) string {

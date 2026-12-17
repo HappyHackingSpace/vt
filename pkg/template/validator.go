@@ -8,7 +8,8 @@ import (
 )
 
 var (
-	templateIDRegex     = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.-]*$`)
+	// The ID is also the Compose project name, so two IDs never share a deployment.
+	templateIDRegex     = regexp.MustCompile(`^vt-[a-z0-9][a-z0-9_-]*$`)
 	allowedProviderExts = map[string]bool{
 		".yml":  true,
 		".yaml": true,
@@ -22,7 +23,7 @@ func (template Template) Validate() error {
 	}
 
 	if !templateIDRegex.MatchString(template.ID) {
-		return fmt.Errorf("template '%s': id contains invalid characters", template.ID)
+		return fmt.Errorf("template %q: id must start with vt- and use only a-z, 0-9, _ and -", template.ID)
 	}
 
 	if len(template.Providers) == 0 {

@@ -82,7 +82,7 @@ func loadComposeProject(template tmpl.Template) (*types.Project, error) {
 		serviceCopy.Labels["com.docker.compose.project.config_files"] = composePath
 		serviceCopy.Labels["com.docker.compose.config-hash"] = name
 		serviceCopy.Labels["com.docker.compose.oneoff"] = "False"
-		serviceCopy.Labels["vt.template-id"] = template.ID
+		serviceCopy.Labels[templateIDLabel] = template.ID
 		// Compose records the image ID here to notice a rebuilt or updated image.
 		// It drops the ID without an error when the map is nil.
 		serviceCopy.CustomLabels = types.Labels{}
@@ -171,7 +171,12 @@ func runComposeDown(dockerCli command.Cli, projectName string) error {
 	})
 }
 
-const vtProjectPrefix = "vt-"
+const (
+	vtProjectPrefix = "vt-"
+
+	// templateIDLabel marks a container that vt started.
+	templateIDLabel = "vt.template-id"
+)
 
 // toProjectName converts a template ID to a Docker Compose project name.
 // Strips "vt-" prefix if present, then prepends "vt-":
@@ -181,7 +186,7 @@ func toProjectName(templateID string) string {
 	return vtProjectPrefix + strings.TrimPrefix(templateID, vtProjectPrefix)
 }
 
-// listVTProjects lists all running vt projects via Docker API.
+// listVTProjects lists the Compose projects whose name starts with vt-.
 func listVTProjects(dockerCli command.Cli) ([]api.Stack, error) {
 	composeService := compose.NewComposeService(dockerCli)
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
@@ -209,6 +214,23 @@ func getProjectContainers(dockerCli command.Cli, projectName string) ([]api.Cont
 	defer cancel()
 
 	return composeService.Ps(ctx, projectName, api.PsOptions{All: true})
+}
+
+// deploymentContainers returns the containers of the deployment of templateID, or
+// none when it is not deployed. It is an error when the Compose project with
+// that name belongs to someone else: start and stop would remove its containers.
+func deploymentContainers(dockerCli command.Cli, templateID string) ([]api.ContainerSummary, error) {
+	projectName := toProjectName(templateID)
+	containers, err := getProjectContainers(dockerCli, projectName)
+	if err != nil {
+		return nil, err
+	}
+	for _, c := range containers {
+		if c.Labels[templateIDLabel] != templateID {
+			return nil, fmt.Errorf("compose project %s was not started by vt for template %s", projectName, templateID)
+		}
+	}
+	return containers, nil
 }
 
 // publishedAddresses returns where the containers listen on the host, sorted,

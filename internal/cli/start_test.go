@@ -64,15 +64,21 @@ func newRootAt(templatesPath string, fake *fakeProvider) *cobra.Command {
 	return root
 }
 
-// captureStdout returns what run writes to os.Stdout, logs included.
+// captureStdout returns what run writes to os.Stdout.
 func captureStdout(t *testing.T, run func()) string {
 	t.Helper()
-	file, err := os.Create(filepath.Join(t.TempDir(), "stdout"))
+	return capture(t, &os.Stdout, run)
+}
+
+// capture returns what run writes to stream, which is os.Stdout or os.Stderr.
+func capture(t *testing.T, stream **os.File, run func()) string {
+	t.Helper()
+	file, err := os.Create(filepath.Join(t.TempDir(), "stream"))
 	require.NoError(t, err)
 
-	stdout := os.Stdout
-	os.Stdout = file
-	defer func() { os.Stdout = stdout }()
+	original := *stream
+	*stream = file
+	defer func() { *stream = original }()
 	run()
 
 	require.NoError(t, file.Close())
@@ -85,15 +91,19 @@ func captureStdout(t *testing.T, run func()) string {
 // an address or a hint: the provider leaves out a deployment it cannot read.
 func TestStartWarnsWhenDeploymentIsNotListed(t *testing.T) {
 	listed := provider.ListDeployment{TemplateID: "vt-a", Addresses: []string{"127.0.0.1:8080 -> 80/tcp (web)"}}
-	start := func(deployments ...provider.ListDeployment) string {
-		root := newRoot(t, &fakeProvider{deployments: deployments})
+	start := func(deployment provider.ListDeployment) (stdout, logs string) {
+		root := newRoot(t, &fakeProvider{deployments: []provider.ListDeployment{deployment}})
 		root.SetArgs([]string{"start", "--id", "vt-a"})
-		return captureStdout(t, func() { require.NoError(t, root.Execute()) })
+		logs = capture(t, &os.Stderr, func() {
+			stdout = captureStdout(t, func() { require.NoError(t, root.Execute()) })
+		})
+		return stdout, logs
 	}
 
-	assert.Contains(t, start(provider.ListDeployment{TemplateID: "vt-b"}), "run 'vt ps'")
+	_, logs := start(provider.ListDeployment{TemplateID: "vt-b"})
+	assert.Contains(t, logs, "run 'vt ps'")
 
-	out := start(listed)
+	out, logs := start(listed)
 	assert.Contains(t, out, listed.Addresses[0])
-	assert.NotContains(t, out, "run 'vt ps'")
+	assert.NotContains(t, logs, "run 'vt ps'")
 }
