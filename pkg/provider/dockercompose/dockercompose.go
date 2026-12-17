@@ -171,6 +171,7 @@ func (d *DockerCompose) List() ([]provider.ListDeployment, error) {
 			TemplateID:   templateID,
 			Status:       status,
 			CreatedAt:    createdAt,
+			Addresses:    publishedAddresses(containers),
 		})
 	}
 

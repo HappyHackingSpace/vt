@@ -2,6 +2,7 @@ package cli
 
 import (
 	"os"
+	"strings"
 	"time"
 
 	"github.com/jedib0t/go-pretty/v6/table"
@@ -19,7 +20,7 @@ func (c *CLI) newPsCommand() *cobra.Command {
 			t := table.NewWriter()
 			t.SetStyle(table.StyleDefault)
 			t.SetOutputMirror(os.Stdout)
-			t.AppendHeader(table.Row{"Provider Name", "Template ID", "Status", "Created At"})
+			t.AppendHeader(table.Row{"Provider Name", "Template ID", "Status", "Created At", "Addresses"})
 
 			count := 0
 			for _, provider := range c.app.Providers {
@@ -35,6 +36,7 @@ func (c *CLI) newPsCommand() *cobra.Command {
 						deployment.TemplateID,
 						deployment.Status,
 						deployment.CreatedAt.Format(time.DateTime),
+						strings.Join(deployment.Addresses, "\n"),
 					})
 					count++
 				}

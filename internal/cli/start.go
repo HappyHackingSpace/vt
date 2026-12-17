@@ -50,6 +50,25 @@ func (c *CLI) newStartCommand() *cobra.Command {
 			}
 
 			log.Info().Msgf("%s template is running on %s", templateID, providerName)
+
+			// Docker picks the host port of most labs, so only the running
+			// deployment knows its address.
+			deployments, err := provider.List()
+			if err != nil {
+				log.Warn().Msgf("cannot read the address, run 'vt ps': %v", err)
+				return
+			}
+			for _, deployment := range deployments {
+				if deployment.TemplateID != templateID {
+					continue
+				}
+				if len(deployment.Addresses) == 0 {
+					log.Info().Msg("the template publishes no port")
+				}
+				for _, address := range deployment.Addresses {
+					fmt.Printf("  %s\n", address)
+				}
+			}
 		},
 	}
 

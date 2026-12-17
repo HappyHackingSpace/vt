@@ -13,6 +13,9 @@ type ListDeployment struct {
 	TemplateID   string
 	Status       string
 	CreatedAt    time.Time
+	// Addresses lists the published ports, one entry for each port, as
+	// "<host>:<port> -> <container port>/<protocol> (<service>)".
+	Addresses []string
 }
 
 // Provider defines the interface for managing vulnerable target environments.

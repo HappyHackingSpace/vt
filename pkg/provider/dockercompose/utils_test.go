@@ -89,3 +89,26 @@ func TestStackStatus(t *testing.T) {
 	assert.Equal(t, "degraded", stackStatus([]api.ContainerSummary{up, down}))
 	assert.Equal(t, "exited", stackStatus([]api.ContainerSummary{down, down}))
 }
+
+func TestPublishedAddresses(t *testing.T) {
+	containers := []api.ContainerSummary{
+		{Service: "web", Publishers: api.PortPublishers{
+			{URL: "::1", TargetPort: 80, PublishedPort: 32768, Protocol: "tcp"},
+			{URL: "127.0.0.1", TargetPort: 80, PublishedPort: 32768, Protocol: "tcp"},
+			{URL: "127.0.0.1", TargetPort: 80, PublishedPort: 32768, Protocol: "tcp"}, // duplicate
+		}},
+		// An exposed port that is not published has no host port.
+		{Service: "db", Publishers: api.PortPublishers{{TargetPort: 3306, Protocol: "tcp"}}},
+		{Service: "dns", Publishers: api.PortPublishers{
+			{URL: "127.0.0.1", TargetPort: 53, PublishedPort: 5353, Protocol: "udp"},
+		}},
+	}
+
+	assert.Equal(t, []string{
+		"127.0.0.1:32768 -> 80/tcp (web)",
+		"127.0.0.1:5353 -> 53/udp (dns)",
+		"[::1]:32768 -> 80/tcp (web)",
+	}, publishedAddresses(containers))
+
+	assert.Empty(t, publishedAddresses(nil))
+}
