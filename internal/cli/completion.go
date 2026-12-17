@@ -21,9 +21,9 @@ func completeFlag(cmd *cobra.Command, flag string, complete func(cmd *cobra.Comm
 	}
 }
 
-// loadForCompletion loads the templates if they are on the disk. The Tab key
-// must not clone the templates repository.
-func (c *CLI) loadForCompletion(cmd *cobra.Command) bool {
+// loadLocal loads the templates if they are on the disk, for callers that must
+// not clone the templates repository, such as the Tab key.
+func (c *CLI) loadLocal(cmd *cobra.Command) bool {
 	if _, err := os.Stat(c.app.Config.TemplatesPath); err != nil {
 		return false
 	}
@@ -31,7 +31,7 @@ func (c *CLI) loadForCompletion(cmd *cobra.Command) bool {
 }
 
 func (c *CLI) completeTemplateID(cmd *cobra.Command, _ string) []cobra.Completion {
-	if !c.loadForCompletion(cmd) {
+	if !c.loadLocal(cmd) {
 		return nil
 	}
 	var ids []cobra.Completion
@@ -43,7 +43,7 @@ func (c *CLI) completeTemplateID(cmd *cobra.Command, _ string) []cobra.Completio
 }
 
 func (c *CLI) completePlaybookID(cmd *cobra.Command, _ string) []cobra.Completion {
-	if !c.loadForCompletion(cmd) {
+	if !c.loadLocal(cmd) {
 		return nil
 	}
 	var ids []cobra.Completion
@@ -73,7 +73,7 @@ func (c *CLI) completeDeployedID(cmd *cobra.Command, _ string) []cobra.Completio
 
 // completeTags completes the last tag of a comma-separated list.
 func (c *CLI) completeTags(cmd *cobra.Command, toComplete string) []cobra.Completion {
-	if !c.loadForCompletion(cmd) {
+	if !c.loadLocal(cmd) {
 		return nil
 	}
 	before := toComplete[:strings.LastIndex(toComplete, ",")+1]

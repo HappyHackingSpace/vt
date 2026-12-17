@@ -13,7 +13,10 @@ type ListDeployment struct {
 	ProviderName string
 	TemplateID   string
 	Status       string
-	CreatedAt    time.Time
+	// Health is "starting", "healthy" or "unhealthy", and empty when no running
+	// container has a health check.
+	Health    string
+	CreatedAt time.Time
 	// Addresses lists the published ports, one entry for each port, as
 	// "<host>:<port> -> <container port>/<protocol> (<service>)".
 	Addresses []string
@@ -26,4 +29,11 @@ type Provider interface {
 	Start(ctx context.Context, template *tmpl.Template) error
 	Stop(ctx context.Context, template *tmpl.Template) error
 	List(ctx context.Context) ([]ListDeployment, error)
+}
+
+// LogReader is what a Provider also implements when it can read the output of
+// a deployment.
+type LogReader interface {
+	// Logs returns the last lines of each container, as "<service> | <line>".
+	Logs(ctx context.Context, templateID string, lines int) (string, error)
 }

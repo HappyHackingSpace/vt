@@ -20,6 +20,7 @@ func loadTemplate(dir string) (Template, error) {
 	if err := readYAML(dir, "index.yaml", &template); err != nil {
 		return template, err
 	}
+	template.Dir = dir
 	return template, template.Validate()
 }
 

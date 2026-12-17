@@ -25,8 +25,8 @@ runs:
     - name: Install gosec
       shell: bash
       run: |
-        # Pinned: gosec v2.30.0 needs Go 1.26, this repo builds with Go 1.25.
-        # Raise the pin together with the Go version.
+        # Pinned. The repo builds with Go 1.26 now, so v2.30.0 can replace it
+        # in a change of its own.
         go install github.com/securego/gosec/v2/cmd/gosec@v2.29.0
         echo "$(go env GOPATH)/bin" >> $GITHUB_PATH
 

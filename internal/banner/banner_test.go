@@ -54,6 +54,16 @@ func TestNearest256(t *testing.T) {
 	assert.Equal(t, 244, nearest256(rgb{128, 128, 128}))
 }
 
+// TestLogo checks that a small logo has the size that the caller plans for.
+func TestLogo(t *testing.T) {
+	t.Setenv("NO_COLOR", "1")
+	lines := Logo(10)
+	assert.Len(t, lines, 5)
+	for _, line := range lines {
+		assert.Equal(t, 10, utf8.RuneCountInString(line))
+	}
+}
+
 // TestLogoColors checks one point of each part of the brand mark.
 func TestLogoColors(t *testing.T) {
 	for name, tt := range map[string]struct {

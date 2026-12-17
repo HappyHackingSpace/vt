@@ -3,9 +3,11 @@ package cli
 import (
 	"context"
 	"fmt"
+	"os"
 	"slices"
 	"strings"
 
+	"github.com/happyhackingspace/vt/internal/ui"
 	"github.com/happyhackingspace/vt/pkg/provider"
 	tmpl "github.com/happyhackingspace/vt/pkg/template"
 	"github.com/rs/zerolog/log"
@@ -97,7 +99,7 @@ func (c *CLI) idsToStart(cmd *cobra.Command, prov provider.Provider) ([]string, 
 }
 
 // startTemplate starts the template with the given ID and prints its
-// post-install instructions and addresses. The templates must be loaded.
+// addresses, its post-install notes and the command that stops it. The templates must be loaded.
 func (c *CLI) startTemplate(ctx context.Context, prov provider.Provider, id string) error {
 	template, err := tmpl.GetByID(c.app.Templates, id)
 	if err != nil {
@@ -107,20 +109,11 @@ func (c *CLI) startTemplate(ctx context.Context, prov provider.Provider, id stri
 		return err
 	}
 
-	if len(template.PostInstall) > 0 {
-		log.Info().Msg("Post-installation instructions:")
-		for _, instruction := range template.PostInstall {
-			fmt.Printf("  %s\n", instruction)
-		}
-	}
-
-	log.Info().Msgf("%s template is running on %s", id, prov.Name())
-
 	// Docker picks the host port of most labs, so only the running
 	// deployment knows its address.
 	deployments, err := prov.List(ctx)
 	if err != nil {
-		log.Warn().Msgf("cannot read the address, run 'vt ps': %v", err)
+		log.Warn().Msgf("%s is running, but vt cannot read its address, run 'vt ps': %v", id, err)
 		return nil
 	}
 	// List leaves out a deployment whose containers it cannot read.
@@ -128,14 +121,31 @@ func (c *CLI) startTemplate(ctx context.Context, prov provider.Provider, id stri
 		return d.TemplateID == id
 	})
 	if i < 0 {
-		log.Warn().Msg("cannot read the address, run 'vt ps'")
+		log.Warn().Msgf("%s is running, but vt cannot read its address, run 'vt ps'", id)
 		return nil
 	}
-	if len(deployments[i].Addresses) == 0 {
-		log.Info().Msg("the template publishes no port")
-	}
-	for _, address := range deployments[i].Addresses {
-		fmt.Printf("  %s\n", address)
-	}
+	fmt.Print(started(ui.NewStyle(os.Stdout), id, prov.Name(), deployments[i].Addresses, template.PostInstall))
 	return nil
+}
+
+// started returns what start prints for a lab that runs: where to reach it,
+// the notes of its template and the command that stops it.
+func started(style ui.Style, id, providerName string, addresses, notes []string) string {
+	reach := []string{"the template publishes no port"}
+	if len(addresses) > 0 {
+		reach = nil
+	}
+	for _, address := range addresses {
+		// "127.0.0.1:32768 -> 80/tcp (web)": the part to copy stands out.
+		host, rest, _ := strings.Cut(address, " ")
+		reach = append(reach, style.Name(host)+" "+style.Faint(rest))
+	}
+	return fmt.Sprintf("\n  %s %s is running\n\n%s\n\n",
+		style.Good("✓"), style.Heading(id),
+		ui.Details(style,
+			[2]string{"Address", strings.Join(reach, "\n")},
+			[2]string{"Provider", providerName},
+			[2]string{"Notes", strings.Join(notes, "\n")},
+			[2]string{"Stop", "vt stop --id " + id},
+		))
 }

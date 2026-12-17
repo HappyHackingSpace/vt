@@ -31,9 +31,27 @@ type App struct {
 func DefaultConfig() *Config {
 	config := &Config{LogLevel: "info"}
 	if homeDir, err := os.UserHomeDir(); err == nil {
-		config.TemplatesPath = filepath.Join(homeDir, "vt-templates")
+		config.TemplatesPath = templatesPath(homeDir)
 	}
 	return config
+}
+
+// templatesPath returns where the templates repository lives. An install that
+// has ~/vt-templates keeps it. A new install uses vt/templates in XDG_DATA_HOME,
+// which is ~/.local/share when the variable is not set.
+func templatesPath(homeDir string) string {
+	old := filepath.Join(homeDir, "vt-templates")
+	if _, err := os.Stat(old); err == nil {
+		return old
+	}
+	// shortcut: the same path on every system. Use the Windows and macOS
+	// folders when a user asks for them.
+	dataHome := os.Getenv("XDG_DATA_HOME")
+	if !filepath.IsAbs(dataHome) {
+		// The XDG specification says to ignore a relative path.
+		dataHome = filepath.Join(homeDir, ".local", "share")
+	}
+	return filepath.Join(dataHome, "vt", "templates")
 }
 
 // NewApp creates a new App instance with the given dependencies. Templates and

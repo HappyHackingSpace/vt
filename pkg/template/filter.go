@@ -1,12 +1,8 @@
 package template
 
 import (
-	"fmt"
-	"os"
 	"slices"
 	"strings"
-
-	"github.com/jedib0t/go-pretty/v6/table"
 )
 
 // GetFiltered returns templates matching the given filter and tags, sorted by ID.
@@ -34,41 +30,6 @@ func GetFiltered(templates map[string]Template, filter string, tags []string) []
 	})
 
 	return matched
-}
-
-// ListFilteredTemplates displays templates matching the given filter and tags
-// in a table format, sorted by ID.
-func ListFilteredTemplates(templates map[string]Template, filter string, tags []string) {
-	matched := GetFiltered(templates, filter, tags)
-
-	if len(matched) == 0 {
-		if strings.TrimSpace(filter) != "" || len(normalizeTags(tags)) > 0 {
-			fmt.Println("No templates found matching the given filters")
-		} else {
-			fmt.Println("No templates found")
-		}
-		return
-	}
-
-	t := table.NewWriter()
-	t.SetStyle(table.StyleDefault)
-	t.SetOutputMirror(os.Stdout)
-	t.AppendHeader(table.Row{"ID", "Name", "Author", "Targets", "Type", "Tags"})
-
-	for _, tmpl := range matched {
-		t.AppendRow(table.Row{
-			tmpl.ID,
-			tmpl.Info.Name,
-			tmpl.Info.Author,
-			strings.Join(tmpl.Info.Targets, ", "),
-			tmpl.Info.Type,
-			strings.Join(tmpl.Info.Tags, ", "),
-		})
-	}
-
-	t.SetCaption("there are %d templates", len(matched))
-	t.SetIndexColumn(0)
-	t.Render()
 }
 
 func normalizeTags(tags []string) []string {

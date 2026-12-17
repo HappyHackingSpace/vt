@@ -139,19 +139,24 @@ func GetDockerComposePath(templateID, repoPath string) (composePath string, work
 			continue
 		}
 
-		providerConfig, exists := tmpl.Providers[DockerComposeProvider]
-		if !exists {
-			return "", "", fmt.Errorf("template %q missing docker-compose provider configuration", templateID)
-		}
-		composePath = filepath.Join(templateDir, providerConfig.Path)
-		if err := checkInside(templateDir, providerConfig.Path); err != nil {
-			return "", "", fmt.Errorf("template %q has invalid docker-compose path %q: %w", templateID, composePath, err)
-		}
-
-		return composePath, filepath.Dir(composePath), nil
+		return tmpl.DockerComposePath()
 	}
 
 	return "", "", fmt.Errorf("docker-compose file for template %q not found", templateID)
+}
+
+// DockerComposePath returns the path of the docker-compose file of a template
+// that LoadRepo returned, and the directory that holds the file.
+func (t Template) DockerComposePath() (composePath string, workingDir string, err error) {
+	providerConfig, exists := t.Providers[DockerComposeProvider]
+	if !exists {
+		return "", "", fmt.Errorf("template %q missing docker-compose provider configuration", t.ID)
+	}
+	composePath = filepath.Join(t.Dir, providerConfig.Path)
+	if err := checkInside(t.Dir, providerConfig.Path); err != nil {
+		return "", "", fmt.Errorf("template %q has invalid docker-compose path %q: %w", t.ID, composePath, err)
+	}
+	return composePath, filepath.Dir(composePath), nil
 }
 
 // loadTemplatesFromCategory loads all templates within a single category directory.

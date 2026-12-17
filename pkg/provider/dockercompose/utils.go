@@ -23,8 +23,8 @@ import (
 	"github.com/rs/zerolog/log"
 )
 
-func createDockerCLI() (command.Cli, error) {
-	dockerCli, err := command.NewDockerCli()
+func createDockerCLI(options ...command.CLIOption) (command.Cli, error) {
+	dockerCli, err := command.NewDockerCli(options...)
 	if err != nil {
 		return nil, err
 	}
@@ -38,8 +38,20 @@ func createDockerCLI() (command.Cli, error) {
 	return dockerCli, nil
 }
 
+// closeDockerCLI closes the connection to Docker. The screen lists the
+// deployments every few seconds, and each call opens a connection of its own.
+func closeDockerCLI(dockerCli command.Cli) {
+	if err := dockerCli.Client().Close(); err != nil {
+		log.Debug().Err(err).Msg("cannot close the connection to Docker")
+	}
+}
+
 func loadComposeProject(ctx context.Context, template tmpl.Template, templatesPath string) (*types.Project, error) {
-	composePath, workingDir, err := tmpl.GetDockerComposePath(template.ID, templatesPath)
+	findCompose := template.DockerComposePath
+	if template.Dir == "" {
+		findCompose = func() (string, string, error) { return tmpl.GetDockerComposePath(template.ID, templatesPath) }
+	}
+	composePath, workingDir, err := findCompose()
 	if err != nil {
 		return nil, err
 	}
@@ -170,6 +182,9 @@ const stepTimeout = 30 * time.Minute
 // settleTime is how long a start waits before it looks for crashed containers.
 const settleTime = time.Second
 
+// healthTimeout is how long a start waits for the health checks of a lab.
+const healthTimeout = 2 * time.Minute
+
 // runStep runs one step of a start with its own time limit.
 func runStep(ctx context.Context, name string, step func(ctx context.Context) error) error {
 	stepCtx, cancel := context.WithTimeout(ctx, stepTimeout)
@@ -182,7 +197,9 @@ func runStep(ctx context.Context, name string, step func(ctx context.Context) er
 	return err
 }
 
-func runComposeUp(ctx context.Context, dockerCli command.Cli, project *types.Project) error {
+// runComposeUp builds, creates and starts the project. created reports whether
+// it reached the step that creates networks, volumes and containers.
+func runComposeUp(ctx context.Context, dockerCli command.Cli, project *types.Project, output *startOutput) (created bool, err error) {
 	composeService := compose.NewComposeService(dockerCli)
 
 	servicesToBuild := []string{}
@@ -198,20 +215,27 @@ func runComposeUp(ctx context.Context, dockerCli command.Cli, project *types.Pro
 		// also works without the buildx plugin, where Compose v2.40.3 mixes up
 		// BuildOptions.Provenance.
 		if err := os.Setenv("BUILDX_NO_DEFAULT_ATTESTATIONS", "1"); err != nil {
-			return err
+			return false, err
 		}
 
-		err := runStep(ctx, "build", func(ctx context.Context) error {
-			return composeService.Build(ctx, project, api.BuildOptions{Services: servicesToBuild})
-		})
+		output.setStep("building images")
+		restore, err := output.captureStdout()
 		if err != nil {
-			return err
+			return false, err
+		}
+		err = runStep(ctx, "build", func(ctx context.Context) error {
+			return composeService.Build(ctx, project, api.BuildOptions{Services: servicesToBuild, Progress: "plain"})
+		})
+		restore()
+		if err != nil {
+			return false, err
 		}
 	}
 
 	// Create pulls only the images that are missing locally, and keeps a stopped
 	// container whose configuration did not change.
-	err := runStep(ctx, "create", func(ctx context.Context) error {
+	output.setStep("pulling images and creating containers")
+	err = runStep(ctx, "create", func(ctx context.Context) error {
 		return composeService.Create(ctx, project, api.CreateOptions{
 			Services:      project.ServiceNames(),
 			RemoveOrphans: true,
@@ -221,9 +245,10 @@ func runComposeUp(ctx context.Context, dockerCli command.Cli, project *types.Pro
 		})
 	})
 	if err != nil {
-		return err
+		return true, err
 	}
 
+	output.setStep("starting containers")
 	err = runStep(ctx, "start", func(ctx context.Context) error {
 		return composeService.Start(ctx, project.Name, api.StartOptions{
 			Project:  project,
@@ -232,15 +257,38 @@ func runComposeUp(ctx context.Context, dockerCli command.Cli, project *types.Pro
 		})
 	})
 	if err != nil {
-		return err
+		return true, err
 	}
 
-	select {
-	case <-ctx.Done():
-		return ctx.Err()
-	case <-time.After(settleTime):
-		return nil
+	return true, waitHealthy(ctx, output, func() ([]api.ContainerSummary, error) {
+		return getProjectContainers(ctx, dockerCli, project.Name)
+	})
+}
+
+// waitHealthy waits settleTime, and then until no health check of the
+// containers is in its starting phase, a container crashed or healthTimeout is
+// over. The only error is a canceled ctx: the caller judges the containers.
+func waitHealthy(ctx context.Context, output *startOutput, list func() ([]api.ContainerSummary, error)) error {
+	announced := false
+	for deadline := time.Now().Add(healthTimeout); time.Now().Before(deadline); {
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(settleTime):
+		}
+		containers, err := list()
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		if err != nil || stackHealth(containers) != "starting" || crashError("", containers) != nil {
+			return nil
+		}
+		if !announced {
+			output.setStep("waiting until the lab is healthy")
+			announced = true
+		}
 	}
+	return nil
 }
 
 // runComposeDown removes a project by name. Compose rebuilds the project from

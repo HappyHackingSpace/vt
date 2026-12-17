@@ -1,10 +1,7 @@
 <div align="center">
 
   <a href="https://vulnerabletarget.com">
-    <picture>
-      <source media="(prefers-color-scheme: dark)" srcset="assets/brand/onion-cross-dark.svg">
-      <img src="assets/brand/onion-cross-light.svg" alt="Vulnerable Target" width="240" height="240">
-    </picture>
+    <img src="assets/banner.png" alt="Vulnerable Target movie poster: a knife cuts an onion whose rings are a target" width="100%">
   </a>
 
   <h1>vt</h1>
@@ -25,7 +22,7 @@ Spin up vulnerable targets from your terminal 🎯
 
 ## Install
 
-You need Docker with Docker Compose. Install with Go 1.25.6 or later, or download a binary from the [releases page](https://github.com/HappyHackingSpace/vt/releases).
+You need Docker with Docker Compose. Install with Go 1.26 or later, or download a binary from the [releases page](https://github.com/HappyHackingSpace/vt/releases).
 
 ```bash
 go install github.com/happyhackingspace/vt/cmd/vt@latest
@@ -34,13 +31,15 @@ go install github.com/happyhackingspace/vt/cmd/vt@latest
 ## Quick start
 
 ```bash
+vt ui                          # find, start and stop targets on one screen
 vt list                        # find a target
 vt start --id vt-juice-shop    # start it and print its address
 vt ps                          # see what runs and where it listens
+vt logs --id vt-juice-shop     # read its last log lines
 vt stop --id vt-juice-shop     # remove it and its data
 ```
 
-The first run downloads the [templates](https://github.com/HappyHackingSpace/vt-templates) to `~/vt-templates`. Ports listen on `127.0.0.1` only. A lab that can reach your host, for example with a privileged container, starts with a warning.
+The first run downloads the [templates](https://github.com/HappyHackingSpace/vt-templates) to `~/.local/share/vt/templates`, or to `$XDG_DATA_HOME/vt/templates` when that variable is set. An install that has `~/vt-templates` keeps it. Ports listen on `127.0.0.1` only. A lab that can reach your host, for example with a privileged container, starts with a warning.
 
 ## Documentation
 

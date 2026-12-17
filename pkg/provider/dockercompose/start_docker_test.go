@@ -3,14 +3,19 @@
 package dockercompose
 
 import (
+	"bytes"
 	"context"
 	"os"
 	"os/exec"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/happyhackingspace/vt/pkg/provider"
 	tmpl "github.com/happyhackingspace/vt/pkg/template"
+	"github.com/rs/zerolog"
+	"github.com/rs/zerolog/log"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -158,10 +163,99 @@ func TestStartReportsCrash(t *testing.T) {
     command: ["sh", "-c", "exit 3"]
 `)
 	err := l.provider.Start(t.Context(), l.template)
-	assert.ErrorContains(t, err, "service web exited with code 3: read 'docker logs vt-crash-test-web-1'")
+	assert.ErrorContains(t, err, "service web exited with code 3: read 'vt logs --id vt-crash-test'")
 	assert.NotContains(t, err.Error(), "setup")
 	assert.Len(t, strings.Fields(l.left("ps", "-aq")), 2)
 
 	require.NoError(t, l.provider.Stop(t.Context(), l.template))
 	l.assertNothingLeft()
+}
+
+// TestStartWaitsUntilHealthy checks that start returns only when the health
+// check passes, and that a lab whose check fails still runs.
+func TestStartWaitsUntilHealthy(t *testing.T) {
+	const lab = `services:
+  web:
+    image: IMAGE
+    command: ["sh", "-c", "sleep 4; touch /ready; sleep 3600"]
+    stop_grace_period: 1s
+    healthcheck: {test: ["CMD", "CHECK", "/ready"], interval: 1s, retries: RETRIES}
+`
+	for want, replace := range map[string][]string{
+		"healthy":   {"CHECK", "ls", "RETRIES", "60"},
+		"unhealthy": {"CHECK", "false", "RETRIES", "2"},
+	} {
+		l := newStartLab(t, "vt-"+want+"-test", strings.NewReplacer(replace...).Replace(lab))
+		require.NoError(t, l.provider.Start(t.Context(), l.template))
+
+		deployments, err := l.provider.List(t.Context())
+		require.NoError(t, err)
+		i := slices.IndexFunc(deployments, func(d provider.ListDeployment) bool { return d.TemplateID == l.template.ID })
+		require.GreaterOrEqual(t, i, 0)
+		assert.Equal(t, want, deployments[i].Health)
+		assert.Equal(t, "running", deployments[i].Status)
+	}
+}
+
+// TestFailedBuildShowsOutput checks that a start hides the build output while
+// it works, and shows the last lines when the build fails: without them the
+// user cannot tell why the lab did not start.
+func TestFailedBuildShowsOutput(t *testing.T) {
+	l := newStartLab(t, "vt-build-output-test", `services:
+  web:
+    build:
+      dockerfile_inline: |
+        FROM IMAGE
+        RUN echo vt-build-marker && exit 7
+`)
+	var shown bytes.Buffer
+	l.provider.stderr = &shown
+	// With debug verbosity every line is shown, and the test would prove nothing.
+	logger := log.Logger
+	log.Logger = logger.Level(zerolog.InfoLevel)
+	t.Cleanup(func() { log.Logger = logger })
+
+	assert.Error(t, l.provider.Start(t.Context(), l.template))
+	assert.Contains(t, shown.String(), "  0.") // a line of the build, indented as a tail line
+	assert.Contains(t, shown.String(), "vt-build-marker")
+	l.assertNothingLeft()
+}
+
+// TestLogs checks that Logs returns the last lines of a deployment that
+// exited too, and refuses one that does not exist.
+func TestLogs(t *testing.T) {
+	l := newStartLab(t, "vt-logs-test", `services:
+  web:
+    image: IMAGE
+    command: sh -c 'echo vt-first; echo vt-second; echo vt-third'
+`)
+	_, err := l.provider.Logs(t.Context(), l.template.ID, 2)
+	assert.ErrorContains(t, err, "not running")
+
+	require.NoError(t, l.provider.Start(t.Context(), l.template))
+	logs, err := l.provider.Logs(t.Context(), l.template.ID, 2)
+	require.NoError(t, err)
+	assert.NotContains(t, logs, "vt-first")
+	assert.Regexp(t, `(?m)^web\S* \| vt-second$`, logs)
+	assert.Regexp(t, `(?m)^web\S* \| vt-third$`, logs)
+
+	require.NoError(t, l.provider.Stop(t.Context(), l.template))
+	l.assertNothingLeft()
+}
+
+// TestStartRefusesRunningLab checks that a second start leaves the running lab
+// and its data alone.
+func TestStartRefusesRunningLab(t *testing.T) {
+	l := newStartLab(t, "vt-twice-test", `services:
+  web:
+    image: IMAGE
+    command: ["sleep", "3600"]
+    stop_grace_period: 1s
+`)
+	require.NoError(t, l.provider.Start(t.Context(), l.template))
+	before := l.left("ps", "-q")
+	require.NotEmpty(t, before)
+
+	assert.ErrorContains(t, l.provider.Start(t.Context(), l.template), "already running")
+	assert.Equal(t, before, l.left("ps", "-q"))
 }

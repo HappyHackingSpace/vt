@@ -14,7 +14,12 @@ func (c *CLI) newListCommand() *cobra.Command {
 		Use:   "list",
 		Args:  cobra.NoArgs,
 		Short: "List available templates",
+		Long: `List available templates.
+
+On a terminal the list opens as a screen, see "vt ui --help". Output that goes to a pipe or a file is a plain table,
+one template on a line.`,
 		Example: `  vt list
+  vt list --plain                  # the table, also on a terminal
   vt list --tags sqli,xss
   vt list --filter wordpress --tags rce`,
 		RunE: func(cmd *cobra.Command, _ []string) error {
@@ -37,7 +42,16 @@ func (c *CLI) newListCommand() *cobra.Command {
 				return err
 			}
 
-			tmpl.ListFilteredTemplates(c.app.Templates, filter, tags)
+			onScreen, err := wantsScreen(cmd)
+			if err != nil {
+				return err
+			}
+
+			matched := tmpl.GetFiltered(c.app.Templates, filter, tags)
+			if onScreen && len(matched) > 0 {
+				return c.runScreen(cmd.Context(), pageTemplates, filter, tags)
+			}
+			printTemplates(matched)
 			return nil
 		},
 	}
@@ -45,6 +59,8 @@ func (c *CLI) newListCommand() *cobra.Command {
 	cmd.Flags().StringP("filter", "f", "", "Filter templates by a part of the ID, name or a tag")
 	cmd.Flags().StringP("tags", "t", "",
 		"Filter templates by comma-separated tags (exact case-insensitive match, a template matches if it has any of the tags)")
+
+	addPlainFlag(cmd)
 
 	completeFlag(cmd, "tags", c.completeTags)
 
