@@ -4,8 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"net"
 	"os"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -18,6 +20,7 @@ import (
 	"github.com/docker/compose/v2/pkg/api"
 	"github.com/docker/compose/v2/pkg/compose"
 	tmpl "github.com/happyhackingspace/vt/pkg/template"
+	"github.com/rs/zerolog/log"
 )
 
 func createDockerCLI() (command.Cli, error) {
@@ -85,22 +88,79 @@ func loadComposeProject(ctx context.Context, template tmpl.Template, templatesPa
 		// Compose records the image ID here to notice a rebuilt or updated image.
 		// It drops the ID without an error when the map is nil.
 		serviceCopy.CustomLabels = types.Labels{}
-		bindLoopback(serviceCopy.Ports)
+		serviceCopy.Ports = bindLoopback(serviceCopy.Ports)
 		updatedServices[name] = serviceCopy
 	}
 	project.Services = updatedServices
 
+	for _, name := range slices.Sorted(maps.Keys(project.Services)) {
+		for _, access := range hostAccess(project.Services[name], workingDir) {
+			log.Warn().Msgf("%s: service %s %s", template.ID, name, access)
+		}
+	}
+
 	return project, nil
 }
 
-// bindLoopback keeps vulnerable labs off the LAN: a port without a host IP
-// would be published on all interfaces. An explicit host IP is left as is.
-func bindLoopback(ports []types.ServicePortConfig) {
-	for i := range ports {
-		if ports[i].HostIP == "" {
-			ports[i].HostIP = "127.0.0.1"
+// bindLoopback keeps vulnerable labs off the network: it publishes every port on
+// 127.0.0.1, also when the template names another address. A loopback address
+// stays as it is. Entries that become equal, such as the IPv4 and the IPv6 one
+// of the same port, are merged, because Docker cannot bind a port twice.
+func bindLoopback(ports []types.ServicePortConfig) []types.ServicePortConfig {
+	var bound []types.ServicePortConfig
+	for _, port := range ports {
+		if !net.ParseIP(port.HostIP).IsLoopback() {
+			port.HostIP = "127.0.0.1"
+		}
+		if port.Published != "" && slices.ContainsFunc(bound, func(p types.ServicePortConfig) bool {
+			return p.HostIP == port.HostIP && p.Published == port.Published && p.Target == port.Target && p.Protocol == port.Protocol
+		}) {
+			continue
+		}
+		bound = append(bound, port)
+	}
+	return bound
+}
+
+// hostAccess says how a service can reach the host, one entry for each way. The
+// lab still starts: some vulnerabilities need this access.
+func hostAccess(service types.ServiceConfig, workingDir string) []string {
+	var found []string
+	if service.Privileged {
+		found = append(found, "is privileged and can control the host")
+	}
+	if service.NetworkMode == "host" {
+		found = append(found, "uses the host network, so your network can reach its ports")
+	}
+	if service.Pid == "host" {
+		found = append(found, "sees the processes of the host")
+	}
+	if service.UseAPISocket {
+		found = append(found, "can control Docker and with it the host")
+	}
+	for _, volume := range service.Volumes {
+		if volume.Type != types.VolumeTypeBind {
+			continue
+		}
+		if filepath.Base(volume.Source) == "docker.sock" {
+			found = append(found, "can control Docker and with it the host")
+		} else if !isInside(workingDir, volume.Source) {
+			found = append(found, fmt.Sprintf("mounts %s from the host", volume.Source))
 		}
 	}
+	return found
+}
+
+// isInside reports whether path is in dir after links are followed. Docker
+// creates a missing path, so that one is compared as it is written.
+func isInside(dir, path string) bool {
+	realDir, dirErr := filepath.EvalSymlinks(dir)
+	realPath, pathErr := filepath.EvalSymlinks(path)
+	if dirErr == nil && pathErr == nil {
+		dir, path = realDir, realPath
+	}
+	relative, err := filepath.Rel(dir, path)
+	return err == nil && filepath.IsLocal(relative)
 }
 
 // stepTimeout limits each step of a start (build, create with pull, start), so

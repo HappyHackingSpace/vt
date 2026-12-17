@@ -40,7 +40,7 @@ vt ps                          # see what runs and where it listens
 vt stop --id vt-juice-shop     # remove it and its data
 ```
 
-The first run downloads the [templates](https://github.com/HappyHackingSpace/vt-templates) to `~/vt-templates`. Ports listen on `127.0.0.1` unless a template sets another address.
+The first run downloads the [templates](https://github.com/HappyHackingSpace/vt-templates) to `~/vt-templates`. Ports listen on `127.0.0.1` only. A lab that can reach your host, for example with a privileged container, starts with a warning.
 
 ## Documentation
 
