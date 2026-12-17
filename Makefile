@@ -3,7 +3,7 @@ SHELL := /usr/bin/env bash
 # OS detection variable (Darwin for macOS, Linux for Linux)
 UNAME_S := $(shell uname -s)
 
-.PHONY: all install-pre-commit-mac install-pre-commit-linux install-pre-commit install-pre-commit-hooks gofmt golangci yamllint govet goerrcheck gofull gosec test-report test lint
+.PHONY: all build install-pre-commit-mac install-pre-commit-linux install-pre-commit install-pre-commit-hooks gofmt golangci yamllint govet goerrcheck gofull gosec test-report test lint
 
 all: install-pre-commit \
     install-pre-commit-hooks \
@@ -47,9 +47,21 @@ else
 	@exit 1
 endif
 
+# pre-commit refuses to install hooks when git already has a hooks directory
+# (core.hooksPath). The checks still run through the other targets.
 install-pre-commit-hooks:
-	@pre-commit install --install-hooks
-	@pre-commit install --hook-type commit-msg --install-hooks
+	@if git config --get core.hooksPath > /dev/null; then \
+		echo "core.hooksPath is set: hooks are not installed, run 'pre-commit run --all-files' before a commit."; \
+	else \
+		pre-commit install --install-hooks && \
+		pre-commit install --hook-type commit-msg --install-hooks; \
+	fi
+
+# Builds dist/vt to try the current code. The version shows the commit, see
+# internal/banner/version.go.
+build:
+	@go build -o dist/vt ./cmd/vt
+	@./dist/vt --version
 
 gofmt:
 	@go fmt ./...
@@ -63,16 +75,22 @@ yamllint:
 govet:
 	@go vet ./...
 
+# errcheck runs inside golangci-lint, with the settings of .golangci.yaml, so
+# that no separate errcheck binary is needed.
 goerrcheck:
-	@errcheck -ignore '[cC]lose' ./...
+	@golangci-lint run --config=.golangci.yaml --enable-only errcheck ./...
 
 gofull:
 	@golangci-lint run ./...
 	@pre-commit run goerrcheck --all-files
 	@pre-commit run go-vet --all-files
 
+# gosec v2.29.0 (the version CI pins) cannot read packages that a newer Go
+# compiled, so it runs with the Go release that CI uses.
+GOSEC_GO ?= go1.26.12
+
 gosec:
-	@gosec ./...
+	@GOTOOLCHAIN=$(GOSEC_GO) gosec -quiet ./...
 
 test-report:
 	@echo "Running tests and generating coverage report..."
