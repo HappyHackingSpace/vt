@@ -15,6 +15,8 @@ func (c *CLI) newPlaybookCommand() *cobra.Command {
 		Use:   "playbook",
 		Args:  cobra.NoArgs,
 		Short: "Manage and run playbooks (collections of templates)",
+		Example: `  vt playbook list
+  vt playbook run --id vt-pb-0001`,
 		// Without a run function cobra prints help and exits 0 before it
 		// checks Args, so a mistyped subcommand would pass silently.
 		RunE: func(cmd *cobra.Command, _ []string) error {
@@ -34,7 +36,8 @@ func (c *CLI) newPlaybookRunCommand() *cobra.Command {
 		Use:     "run",
 		Args:    cobra.NoArgs,
 		PreRunE: requireID,
-		Short:   "Run all templates defined in a playbook file",
+		Short:   "Start all templates of a playbook",
+		Example: `  vt playbook run --id vt-pb-0001`,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			playbookID, err := cmd.Flags().GetString("id")
 			if err != nil {
@@ -82,6 +85,9 @@ func (c *CLI) newPlaybookRunCommand() *cobra.Command {
 		log.Fatal().Msgf("%v", err)
 	}
 
+	completeFlag(cmd, "id", c.completePlaybookID)
+	completeFlag(cmd, "provider", c.completeProvider)
+
 	return cmd
 }
 
@@ -91,7 +97,8 @@ func (c *CLI) newPlaybookStopCommand() *cobra.Command {
 		Use:     "stop",
 		Args:    cobra.NoArgs,
 		PreRunE: requireID,
-		Short:   "Stop all templates defined in a playbook",
+		Short:   "Stop all templates of a playbook and delete their data",
+		Example: `  vt playbook stop --id vt-pb-0001`,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			playbookID, err := cmd.Flags().GetString("id")
 			if err != nil {
@@ -139,15 +146,19 @@ func (c *CLI) newPlaybookStopCommand() *cobra.Command {
 		log.Fatal().Msgf("%v", err)
 	}
 
+	completeFlag(cmd, "id", c.completePlaybookID)
+	completeFlag(cmd, "provider", c.completeProvider)
+
 	return cmd
 }
 
 // newPlaybookListCommand creates the playbook list subcommand.
 func (c *CLI) newPlaybookListCommand() *cobra.Command {
 	return &cobra.Command{
-		Use:   "list",
-		Args:  cobra.NoArgs,
-		Short: "List all available playbooks",
+		Use:     "list",
+		Args:    cobra.NoArgs,
+		Short:   "List all available playbooks",
+		Example: `  vt playbook list`,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if err := c.app.LoadTemplates(cmd.Context()); err != nil {
 				return err

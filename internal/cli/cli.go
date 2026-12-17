@@ -48,8 +48,15 @@ func New(application *app.App) *CLI {
 func (c *CLI) setupCommands() {
 	levels := strings.Join(logLevels, ", ")
 	c.rootCmd = &cobra.Command{
-		Use:     "vt",
-		Short:   "Create vulnerable environment",
+		Use:   "vt",
+		Short: "Start, list and stop vulnerable labs",
+		Long: `Start, list and stop vulnerable labs.
+
+Documentation: https://github.com/HappyHackingSpace/vt/wiki`,
+		Example: `  vt list                        # find a target
+  vt start --id vt-juice-shop    # start it and print its address
+  vt ps                          # see what runs and where it listens
+  vt stop --id vt-juice-shop     # remove it and its data`,
 		Version: banner.AppVersion,
 		PersistentPreRunE: func(cmd *cobra.Command, _ []string) error {
 			level, err := cmd.Flags().GetString("verbosity")
@@ -78,6 +85,7 @@ func (c *CLI) setupCommands() {
 	// Setup root flags
 	c.rootCmd.PersistentFlags().StringP("verbosity", "v", zerolog.InfoLevel.String(),
 		fmt.Sprintf("Set the verbosity level for logs (%s)", levels))
+	completeFlag(c.rootCmd, "verbosity", func(*cobra.Command, string) []cobra.Completion { return logLevels })
 
 	// Register all subcommands
 	c.rootCmd.AddCommand(c.newStartCommand())

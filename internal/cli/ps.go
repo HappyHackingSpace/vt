@@ -15,9 +15,10 @@ import (
 // newPsCommand creates the ps command.
 func (c *CLI) newPsCommand() *cobra.Command {
 	return &cobra.Command{
-		Use:   "ps",
-		Args:  cobra.NoArgs,
-		Short: "List deployments and their status",
+		Use:     "ps",
+		Args:    cobra.NoArgs,
+		Short:   "List deployments with their status and addresses",
+		Example: `  vt ps`,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			t := table.NewWriter()
 			t.SetStyle(table.StyleDefault)
