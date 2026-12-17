@@ -1,0 +1,4 @@
+# Release codenames: one "<tag> <name>" line for each release.
+# The release workflow reads this file and stops when the tag has no line.
+# A name is one word, Kurdish or English. Text after the name is a note.
+v0.0.12 Morris  # English: the 1988 worm

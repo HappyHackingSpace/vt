@@ -22,8 +22,15 @@ jobs:
 
       - name: Create release
         run: |
+          # Every release has a codename. Stop before any build when it is missing.
+          NAME=$(awk -v tag="${GITHUB_REF_NAME}" '$1 == tag { print $2 }' CODENAMES)
+          if [ -z "${NAME}" ]; then
+            echo "::error::no codename for ${GITHUB_REF_NAME}: add a line to CODENAMES, then tag again"
+            exit 1
+          fi
+
           if ! gh release view "${GITHUB_REF_NAME}" > /dev/null 2>&1; then
-            gh release create "${GITHUB_REF_NAME}" --generate-notes
+            gh release create "${GITHUB_REF_NAME}" --title "${GITHUB_REF_NAME} \"${NAME}\"" --generate-notes
           fi
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
