@@ -21,12 +21,12 @@ func TestStartOutputKeepsTail(t *testing.T) {
 	o := &startOutput{out: &shown}
 
 	// Lines can arrive in pieces, and a progress bar ends its lines with \r.
-	for _, piece := range []string{"first\nsec", "ond\n", "  \n", "bar 10%\rbar 90%\r", "open"} {
+	for _, piece := range []string{"first\nin two ", "pieces\n", "  \n", "bar 10%\rbar 90%\r", "open"} {
 		n, err := o.Write([]byte(piece))
 		assert.NoError(t, err)
 		assert.Equal(t, len(piece), n)
 	}
-	assert.Equal(t, []string{"first", "second", "bar 10%", "bar 90%"}, o.tail)
+	assert.Equal(t, []string{"first", "in two pieces", "bar 10%", "bar 90%"}, o.tail)
 	assert.Empty(t, shown.String(), "a quiet start shows no Compose line")
 
 	for i := range 3 * tailLines {

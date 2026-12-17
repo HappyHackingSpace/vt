@@ -50,7 +50,7 @@ providers: {docker-compose: {path: docker-compose.yaml}}
 
 	for want, args := range map[string][]string{
 		"not found as a template or playbook": {"inspect", "--id", "vt-b"},
-		"unknown command":                     {"strat"},
+		"unknown command":                     {"no-such-command"},
 		"--id is empty":                       {"start", "--id", ""},
 	} {
 		cmd, stdout, stderr := vt(home, args...)
