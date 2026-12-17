@@ -14,7 +14,7 @@ import (
 func TestRender(t *testing.T) {
 	escape := regexp.MustCompile("\033\\[[0-9;]*m")
 	for mode, code := range map[colorMode]string{noColor: "", color256: "\033[38;5;", trueColor: "\033[38;2;"} {
-		banner := render(mode)
+		banner := render(mode, 0)
 		assert.Contains(t, banner, code)
 		if mode == noColor {
 			assert.NotContains(t, banner, "\033")
@@ -28,6 +28,23 @@ func TestRender(t *testing.T) {
 			assert.LessOrEqual(t, utf8.RuneCountInString(line), 80, "%q", line)
 		}
 	}
+}
+
+// TestRenderFitsTheTerminal checks that no line wraps: a wrapped line breaks the
+// logo.
+func TestRenderFitsTheTerminal(t *testing.T) {
+	original := AppVersion
+	t.Cleanup(func() { AppVersion = original })
+	AppVersion = "v0.0.14-0.20261217141226-e1a850ca83a3+dirty"
+
+	for _, width := range []int{54, 60, 80} {
+		for range 50 { // the quote is random
+			for line := range strings.Lines(render(noColor, width)) {
+				assert.LessOrEqual(t, utf8.RuneCountInString(strings.TrimSuffix(line, "\n")), width, line)
+			}
+		}
+	}
+	assert.Equal(t, "vt "+AppVersion+"\n", render(noColor, 40), "no room for the logo")
 }
 
 func TestDetectColorMode(t *testing.T) {

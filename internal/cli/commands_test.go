@@ -146,3 +146,16 @@ func TestRunningPageCountsAddresses(t *testing.T) {
 	require.Len(t, items, 1)
 	assert.Equal(t, "127.0.0.1:1 +2", items[0].cells[1])
 }
+
+// TestPsShowsTheAddressFirst checks that a terminal of 60 columns, which cuts the
+// end of a row, still shows where the lab listens.
+func TestPsShowsTheAddressFirst(t *testing.T) {
+	out, err := run(t, &fakeProvider{deployments: []provider.ListDeployment{{
+		TemplateID: "vt-2026-63030", Status: "running", Health: "unhealthy", ProviderName: "docker-compose",
+		Addresses: []string{"127.0.0.1:32939 -> 8080/tcp (web)"},
+	}}}, "ps --plain")
+	require.NoError(t, err)
+	row := strings.Split(out, "\n")[1]
+	assert.Contains(t, row[:60], "127.0.0.1:32939")
+	assert.Contains(t, row, "docker-compose")
+}

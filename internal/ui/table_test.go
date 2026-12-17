@@ -57,3 +57,11 @@ func TestDetailsWidthFitsThePane(t *testing.T) {
 	}
 	assert.Contains(t, out, "  Description  word")
 }
+
+func TestWrap(t *testing.T) {
+	const text = "one two three four five six seven"
+	assert.Equal(t, "one two three four\n    five six seven", Wrap(text, 24, 4))
+	assert.Equal(t, text, Wrap(text, 0, 4), "not a terminal")
+	assert.Equal(t, text, Wrap(text, 23, 4), "too little room")
+	assert.Equal(t, text, Wrap(text, len(text)+4, 4), "it fits")
+}

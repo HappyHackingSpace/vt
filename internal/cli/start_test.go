@@ -134,7 +134,7 @@ func TestStartWarnsWhenDeploymentIsNotListed(t *testing.T) {
 // the notes of the template and the command that stops it, with no table border.
 func TestStartSummary(t *testing.T) {
 	addresses := []string{"127.0.0.1:8080 -> 80/tcp (web)", "127.0.0.1:8443 -> 443/tcp (web)"}
-	out := started(ui.Style{}, "vt-a", "docker-compose", addresses, []string{"Log in as admin"})
+	out := started(ui.Style{}, 0, "vt-a", "docker-compose", addresses, []string{"Log in as admin"})
 
 	assert.Contains(t, out, "✓ vt-a is running")
 	assert.Contains(t, out, "  Address   127.0.0.1:8080 -> 80/tcp (web)\n            127.0.0.1:8443 -> 443/tcp (web)\n")
@@ -143,7 +143,7 @@ func TestStartSummary(t *testing.T) {
 	assert.NotContains(t, out, "|")
 	assert.Equal(t, "127.0.0.1:8080 -> 80/tcp (web)", addresses[0], "the caller keeps its addresses")
 
-	out = started(ui.Style{}, "vt-a", "docker-compose", nil, nil)
+	out = started(ui.Style{}, 0, "vt-a", "docker-compose", nil, nil)
 	assert.Contains(t, out, "the template publishes no port")
 	assert.NotContains(t, out, "Notes")
 }

@@ -40,8 +40,8 @@ func Details(style Style, fields ...[2]string) string {
 	return DetailsWidth(style, 0, fields...)
 }
 
-// DetailsWidth is Details for a pane that is width columns wide. A width of 0
-// means no pane: a value then wraps at 90 columns.
+// DetailsWidth is Details for a terminal or a pane that is width columns wide. A
+// width of 0 means no limit: a value then wraps at 90 columns.
 func DetailsWidth(style Style, width int, fields ...[2]string) string {
 	valueWidth := detailWidth
 	if width > 0 {
@@ -52,7 +52,7 @@ func DetailsWidth(style Style, width int, fields ...[2]string) string {
 			}
 		}
 		// Two columns of indent, two between the name and the value.
-		valueWidth = max(width-label-4, 20)
+		valueWidth = min(max(width-label-4, 20), detailWidth)
 	}
 	t := table.NewWriter()
 	t.SetStyle(plain())
@@ -67,6 +67,23 @@ func DetailsWidth(style Style, width int, fields ...[2]string) string {
 		lines[i] = strings.TrimRight("  "+line, " ")
 	}
 	return strings.Join(lines, "\n")
+}
+
+// minWrap is the narrowest column that Wrap fills.
+const minWrap = 20
+
+// Wrap breaks s between words so that it fits in width columns when it starts
+// at column indent. The next lines start at that column too. Wrap returns s
+// unchanged when width is 0 or leaves too little room.
+func Wrap(s string, width, indent int) string {
+	if width-indent < minWrap || text.StringWidthWithoutEscSequences(s) <= width-indent {
+		return s
+	}
+	lines := strings.Split(text.WrapSoft(s, width-indent), "\n")
+	for i, line := range lines {
+		lines[i] = strings.TrimRight(line, " ")
+	}
+	return strings.Join(lines, "\n"+strings.Repeat(" ", indent))
 }
 
 // Width returns the number of columns of the terminal behind w, and 0 when w
