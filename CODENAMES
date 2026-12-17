@@ -2,3 +2,4 @@
 # The release workflow reads this file and stops when the tag has no line.
 # A name is one word, Kurdish or English. Text after the name is a note.
 v0.0.12 Morris  # English: the 1988 worm
+v0.0.13 Canary  # English: the bird that warned miners of gas, and the stack canary
