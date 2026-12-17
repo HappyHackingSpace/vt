@@ -1,6 +1,7 @@
 package template
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -17,10 +18,13 @@ const maxScanDepth = 10
 
 // LoadRepo loads all templates and playbooks from the given repository path in a
 // single directory scan. Clones the repo first if it doesn't exist locally.
+//
+// An invalid template or playbook is logged as a warning and left out, so that
+// it does not block the others. When two share an ID, the first one found is kept.
 func LoadRepo(repoPath string) (map[string]Template, map[string]Playbook, error) {
 	if _, err := os.Stat(repoPath); os.IsNotExist(err) {
 		log.Info().Msg("Fetching templates for the first time")
-		if err := cloneTemplatesRepo(repoPath, false); err != nil {
+		if err := syncTemplatesRepo(repoPath); err != nil {
 			return nil, nil, fmt.Errorf("failed to clone templates repository: %w", err)
 		}
 	}
@@ -56,6 +60,10 @@ func LoadRepo(repoPath string) (map[string]Template, map[string]Playbook, error)
 			return nil, nil, err
 		}
 		for id, tmpl := range categoryTemplates {
+			if _, exists := templates[id]; exists {
+				log.Warn().Msgf("skipping template '%s' in %s: the id is already used", id, entry.Name())
+				continue
+			}
 			templates[id] = tmpl
 		}
 	}
@@ -66,7 +74,7 @@ func LoadRepo(repoPath string) (map[string]Template, map[string]Playbook, error)
 // SyncTemplates downloads or updates all templates from the remote repository.
 func SyncTemplates(repoPath string) error {
 	log.Info().Msgf("cloning %s", TemplateRemoteRepository)
-	if err := cloneTemplatesRepo(repoPath, true); err != nil {
+	if err := syncTemplatesRepo(repoPath); err != nil {
 		return fmt.Errorf("failed to sync templates: %w", err)
 	}
 	return nil
@@ -85,18 +93,14 @@ func GetDockerComposePath(templateID, repoPath string) (composePath string, work
 			continue
 		}
 
-		templateDir := filepath.Join(repoPath, entry.Name(), templateID)
-		if !isTemplateDirectory(templateDir) {
-			categoryPath := filepath.Join(repoPath, entry.Name())
-			found, err := findTemplateInCategory(categoryPath, templateID)
-			if err != nil {
-				log.Debug().Err(err).Msgf("failed to find template %q in category %q", templateID, categoryPath)
-				continue
-			}
-			if found == "" {
-				continue
-			}
-			templateDir = found
+		categoryPath := filepath.Join(repoPath, entry.Name())
+		templateDir, err := findTemplateInCategory(categoryPath, templateID)
+		if err != nil {
+			log.Debug().Err(err).Msgf("failed to find template %q in category %q", templateID, categoryPath)
+			continue
+		}
+		if templateDir == "" {
+			continue
 		}
 
 		tmpl, err := loadTemplate(templateDir)
@@ -152,11 +156,7 @@ func loadTemplatesFromCategory(categoryPath, categoryName string) (map[string]Te
 			return nil
 		}
 
-		if d.Type()&os.ModeSymlink != 0 {
-			log.Debug().Msgf("skipping symlink: %s", d.Name())
-			return filepath.SkipDir
-		}
-
+		// Also true for a symlink. SkipDir would skip its siblings too.
 		if !d.IsDir() {
 			return nil
 		}
@@ -171,14 +171,15 @@ func loadTemplatesFromCategory(categoryPath, categoryName string) (map[string]Te
 
 		if isTemplateDirectory(path) {
 			tmpl, err := loadTemplate(path)
+			if err == nil && tmpl.ID != d.Name() {
+				err = fmt.Errorf("template id '%s' and directory name '%s' should match", tmpl.ID, d.Name())
+			}
+			if _, exists := templates[tmpl.ID]; err == nil && exists {
+				err = errors.New("the id is already used")
+			}
 			if err != nil {
-				return fmt.Errorf("error loading template %s: %w", d.Name(), err)
-			}
-			if tmpl.ID != d.Name() {
-				return fmt.Errorf("template id '%s' and directory name '%s' should match", tmpl.ID, d.Name())
-			}
-			if existing, exists := templates[tmpl.ID]; exists {
-				return fmt.Errorf("duplicate template id '%s' found (already loaded: %s)", tmpl.ID, existing.Info.Name)
+				log.Warn().Err(err).Msgf("skipping template %s", path)
+				return filepath.SkipDir
 			}
 			templates[tmpl.ID] = tmpl
 			return filepath.SkipDir
@@ -217,10 +218,6 @@ func findTemplateInCategory(categoryPath, templateID string) (string, error) {
 				return filepath.SkipDir
 			}
 			return nil
-		}
-
-		if d.Type()&os.ModeSymlink != 0 {
-			return filepath.SkipDir
 		}
 
 		if !d.IsDir() {

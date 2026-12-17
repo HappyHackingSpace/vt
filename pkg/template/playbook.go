@@ -1,6 +1,7 @@
 package template
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -8,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/jedib0t/go-pretty/v6/table"
+	"github.com/rs/zerolog/log"
 )
 
 var playbookIDRegex = regexp.MustCompile(`^vt-pb-\d+$`)
@@ -29,7 +31,7 @@ type Playbook struct {
 // playbooksDirName is the directory inside the template repo that holds playbook files.
 const playbooksDirName = "playbooks"
 
-// loadPlaybooksFromDir scans a playbooks directory and returns all playbooks indexed by their ID.
+// loadPlaybooksFromDir scans a playbooks directory and returns all valid playbooks indexed by their ID.
 func loadPlaybooksFromDir(pbDir string) (map[string]Playbook, error) {
 	playbooks := make(map[string]Playbook)
 
@@ -48,17 +50,16 @@ func loadPlaybooksFromDir(pbDir string) (map[string]Playbook, error) {
 		}
 
 		pb, err := loadPlaybookFromFile(filepath.Join(pbDir, entry.Name()))
-		if err != nil {
-			return nil, fmt.Errorf("error loading playbook '%s': %w", entry.Name(), err)
-		}
-
 		expectedID := strings.TrimSuffix(entry.Name(), filepath.Ext(entry.Name()))
-		if pb.ID != expectedID {
-			return nil, fmt.Errorf("playbook id '%s' must match filename '%s'", pb.ID, expectedID)
+		if err == nil && pb.ID != expectedID {
+			err = fmt.Errorf("playbook id '%s' must match filename '%s'", pb.ID, expectedID)
 		}
-
-		if existing, exists := playbooks[pb.ID]; exists {
-			return nil, fmt.Errorf("duplicate playbook id '%s' (already loaded: %s)", pb.ID, existing.Info.Name)
+		if _, exists := playbooks[pb.ID]; err == nil && exists {
+			err = errors.New("the id is already used")
+		}
+		if err != nil {
+			log.Warn().Err(err).Msgf("skipping playbook %s", entry.Name())
+			continue
 		}
 
 		playbooks[pb.ID] = pb

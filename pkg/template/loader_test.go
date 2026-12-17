@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -97,17 +98,77 @@ func TestLoadTemplatesFromCategoryMaxDepth(t *testing.T) {
 	assert.ErrorContains(t, err, "maximum directory depth")
 }
 
-func TestLoadTemplatesFromCategoryDuplicateID(t *testing.T) {
-	tempDir := t.TempDir()
+// TestLoadRepo_SkipsInvalidEntries checks that one bad template or playbook
+// does not hide the valid ones.
+func TestLoadRepo_SkipsInvalidEntries(t *testing.T) {
+	repo := t.TempDir()
+	labs := filepath.Join(repo, "labs")
+	createTestTemplate(t, labs, "vt-good")
 
-	createTestTemplate(t, tempDir, "duplicate-template")
+	createTestTemplate(t, labs, "vt-renamed")
+	assert.NoError(t, os.Rename(filepath.Join(labs, "vt-renamed"), filepath.Join(labs, "vt-other")))
+	broken := filepath.Join(labs, "vt-broken")
+	assert.NoError(t, os.MkdirAll(broken, 0750))
+	assert.NoError(t, os.WriteFile(filepath.Join(broken, "index.yaml"), []byte("id: ["), 0600))
 
-	subdir := filepath.Join(tempDir, "subdir")
-	assert.NoError(t, os.MkdirAll(subdir, 0750))
-	createTestTemplate(t, subdir, "duplicate-template")
+	playbooks := filepath.Join(repo, playbooksDirName)
+	createTestPlaybook(t, playbooks, "vt-pb-1", []string{"vt-good"})
+	createTestPlaybook(t, playbooks, "not-a-playbook-id", []string{"vt-good"})
 
-	_, err := loadTemplatesFromCategory(tempDir, "test-category")
-	assert.ErrorContains(t, err, "duplicate template id")
+	templates, pbs, err := LoadRepo(repo)
+	assert.NoError(t, err)
+	assert.Len(t, templates, 1)
+	assert.Contains(t, templates, "vt-good")
+	assert.Len(t, pbs, 1)
+	assert.Contains(t, pbs, "vt-pb-1")
+}
+
+// TestLoadRepo_DuplicateIDKeepsFirst checks that a duplicate ID resolves to the
+// same directory for inspect (LoadRepo) and for start (GetDockerComposePath).
+func TestLoadRepo_DuplicateIDKeepsFirst(t *testing.T) {
+	for name, dirs := range map[string][2]string{
+		"same category":    {"labs/a", "labs"},
+		"other categories": {"cves", "labs"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			repo := t.TempDir()
+			for _, dir := range dirs {
+				path := filepath.Join(repo, dir)
+				createTestTemplate(t, path, "vt-dup")
+				index := filepath.Join(path, "vt-dup", "index.yaml")
+				content, err := os.ReadFile(index) // #nosec G304 -- test file
+				assert.NoError(t, err)
+				content = []byte(strings.Replace(string(content), "Test description", dir, 1))
+				assert.NoError(t, os.WriteFile(index, content, 0600)) // #nosec G703 -- test file
+				assert.NoError(t, os.WriteFile(filepath.Join(path, "vt-dup", "docker-compose.yaml"), nil, 0600))
+			}
+
+			templates, _, err := LoadRepo(repo)
+			assert.NoError(t, err)
+			assert.Equal(t, dirs[0], templates["vt-dup"].Info.Description)
+
+			_, workingDir, err := GetDockerComposePath("vt-dup", repo)
+			assert.NoError(t, err)
+			assert.Equal(t, filepath.Join(repo, dirs[0], "vt-dup"), workingDir)
+		})
+	}
+}
+
+// TestSymlinkDoesNotHideSiblings checks that a symlink is skipped alone: the
+// templates that follow it in the same directory stay visible.
+func TestSymlinkDoesNotHideSiblings(t *testing.T) {
+	repo := t.TempDir()
+	group := filepath.Join(repo, "labs", "group")
+	createTestTemplate(t, group, "vt-z")
+	assert.NoError(t, os.WriteFile(filepath.Join(group, "vt-z", "docker-compose.yaml"), nil, 0600))
+	assert.NoError(t, os.Symlink(os.DevNull, filepath.Join(group, "a-link")))
+
+	templates, _, err := LoadRepo(repo)
+	assert.NoError(t, err)
+	assert.Contains(t, templates, "vt-z")
+
+	_, _, err = GetDockerComposePath("vt-z", repo)
+	assert.NoError(t, err)
 }
 
 func TestLoadRepo_TemplatesOnly(t *testing.T) {

@@ -123,8 +123,9 @@ func TestLoadPlaybooksFromDir_IDFilenameMismatch(t *testing.T) {
 	content := "id: vt-pb-999\ninfo:\n  name: Test\n  author: a\ntemplates:\n  - tmpl-a\n"
 	assert.NoError(t, os.WriteFile(filepath.Join(tempDir, "vt-pb-001.yaml"), []byte(content), 0644))
 
-	_, err := loadPlaybooksFromDir(tempDir)
-	assert.ErrorContains(t, err, "must match filename")
+	playbooks, err := loadPlaybooksFromDir(tempDir)
+	assert.NoError(t, err)
+	assert.Empty(t, playbooks)
 }
 
 func TestLoadPlaybooksFromDir_DuplicateID(t *testing.T) {
@@ -135,6 +136,7 @@ func TestLoadPlaybooksFromDir_DuplicateID(t *testing.T) {
 	content := "id: vt-pb-001\ninfo:\n  name: Duplicate\n  author: a\ntemplates:\n  - template-b\n"
 	assert.NoError(t, os.WriteFile(filepath.Join(tempDir, "vt-pb-001.yml"), []byte(content), 0644))
 
-	_, err := loadPlaybooksFromDir(tempDir)
-	assert.ErrorContains(t, err, "duplicate playbook id")
+	playbooks, err := loadPlaybooksFromDir(tempDir)
+	assert.NoError(t, err)
+	assert.Equal(t, []string{"template-a"}, playbooks["vt-pb-001"].Templates)
 }
