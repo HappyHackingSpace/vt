@@ -19,6 +19,9 @@ func (c *CLI) newStartCommand() *cobra.Command {
 		Args:    cobra.NoArgs,
 		PreRunE: requireTarget,
 		Short:   "Start vulnerable environments by template ID or tags",
+		Example: `  vt start --id vt-juice-shop
+  vt start --tags sqli,xss         # more than one match: only lists them
+  vt start --tags sqli,xss --yes   # starts all of them`,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			providerName, err := cmd.Flags().GetString("provider")
 			if err != nil {
@@ -58,6 +61,9 @@ func (c *CLI) newStartCommand() *cobra.Command {
 			strings.Join(c.providerNames(), ", ")))
 
 	addTargetFlags(cmd)
+	completeFlag(cmd, "id", c.completeTemplateID)
+	completeFlag(cmd, "tags", c.completeTags)
+	completeFlag(cmd, "provider", c.completeProvider)
 
 	return cmd
 }

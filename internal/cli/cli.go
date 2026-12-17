@@ -8,7 +8,6 @@ import (
 	"maps"
 	"slices"
 	"strings"
-	"sync"
 
 	"github.com/happyhackingspace/vt/internal/app"
 	"github.com/happyhackingspace/vt/internal/banner"
@@ -26,6 +25,9 @@ var logLevels = []string{
 	zerolog.FatalLevel.String(),
 	zerolog.PanicLevel.String(),
 }
+
+// printBanner is a variable so that a test can count the calls.
+var printBanner = banner.Print
 
 // CLI encapsulates the command-line interface with its dependencies.
 type CLI struct {
@@ -45,15 +47,18 @@ func New(application *app.App) *CLI {
 // setupCommands initializes all CLI commands and their configurations.
 func (c *CLI) setupCommands() {
 	levels := strings.Join(logLevels, ", ")
-	// Help can run inside a command, and the banner must not appear twice.
-	printBanner := sync.OnceFunc(banner.Print)
-
 	c.rootCmd = &cobra.Command{
-		Use:     "vt",
-		Short:   "Create vulnerable environment",
+		Use:   "vt",
+		Short: "Start, list and stop vulnerable labs",
+		Long: `Start, list and stop vulnerable labs.
+
+Documentation: https://github.com/HappyHackingSpace/vt/wiki`,
+		Example: `  vt list                        # find a target
+  vt start --id vt-juice-shop    # start it and print its address
+  vt ps                          # see what runs and where it listens
+  vt stop --id vt-juice-shop     # remove it and its data`,
 		Version: banner.AppVersion,
 		PersistentPreRunE: func(cmd *cobra.Command, _ []string) error {
-			printBanner()
 			level, err := cmd.Flags().GetString("verbosity")
 			if err != nil {
 				return err
@@ -71,13 +76,16 @@ func (c *CLI) setupCommands() {
 
 	defaultHelp := c.rootCmd.HelpFunc()
 	c.rootCmd.SetHelpFunc(func(cmd *cobra.Command, args []string) {
-		printBanner()
+		if cmd == c.rootCmd {
+			printBanner()
+		}
 		defaultHelp(cmd, args)
 	})
 
 	// Setup root flags
 	c.rootCmd.PersistentFlags().StringP("verbosity", "v", zerolog.InfoLevel.String(),
 		fmt.Sprintf("Set the verbosity level for logs (%s)", levels))
+	completeFlag(c.rootCmd, "verbosity", func(*cobra.Command, string) []cobra.Completion { return logLevels })
 
 	// Register all subcommands
 	c.rootCmd.AddCommand(c.newStartCommand())

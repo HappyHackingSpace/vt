@@ -14,6 +14,9 @@ func (c *CLI) newListCommand() *cobra.Command {
 		Use:   "list",
 		Args:  cobra.NoArgs,
 		Short: "List available templates",
+		Example: `  vt list
+  vt list --tags sqli,xss
+  vt list --filter wordpress --tags rce`,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			filter, err := cmd.Flags().GetString("filter")
 			if err != nil {
@@ -42,6 +45,8 @@ func (c *CLI) newListCommand() *cobra.Command {
 	cmd.Flags().StringP("filter", "f", "", "Filter templates by a part of the ID, name or a tag")
 	cmd.Flags().StringP("tags", "t", "",
 		"Filter templates by comma-separated tags (exact case-insensitive match, a template matches if it has any of the tags)")
+
+	completeFlag(cmd, "tags", c.completeTags)
 
 	return cmd
 }

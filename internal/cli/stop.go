@@ -17,7 +17,9 @@ func (c *CLI) newStopCommand() *cobra.Command {
 		Use:     "stop",
 		Args:    cobra.NoArgs,
 		PreRunE: requireTarget,
-		Short:   "Stop vulnerable environments by template ID or tags",
+		Short:   "Stop vulnerable environments and delete their data",
+		Example: `  vt stop --id vt-juice-shop
+  vt stop --tags sqli --yes`,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			providerName, err := cmd.Flags().GetString("provider")
 			if err != nil {
@@ -60,6 +62,9 @@ func (c *CLI) newStopCommand() *cobra.Command {
 			strings.Join(c.providerNames(), ", ")))
 
 	addTargetFlags(cmd)
+	completeFlag(cmd, "id", c.completeDeployedID)
+	completeFlag(cmd, "tags", c.completeTags)
+	completeFlag(cmd, "provider", c.completeProvider)
 
 	return cmd
 }

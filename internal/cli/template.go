@@ -13,7 +13,9 @@ func (c *CLI) newTemplateCommand() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "template",
 		Args:  cobra.NoArgs,
-		Short: "template operations",
+		Short: "Update or list the templates on this machine",
+		Example: `  vt template --update
+  vt template --list --filter wordpress`,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			list, err := cmd.Flags().GetBool("list")
 			if err != nil {
