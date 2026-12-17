@@ -58,6 +58,13 @@ func TestDetailsWidthFitsThePane(t *testing.T) {
 	assert.Contains(t, out, "  Description  word")
 }
 
+// TestDetailsKeepsTheLinesOfAList checks that a long item does not pull the
+// next one into its paragraph.
+func TestDetailsKeepsTheLinesOfAList(t *testing.T) {
+	out := DetailsWidth(Style{}, 40, [2]string{"Items", strings.Repeat("first ", 8) + "\nsecond item\nthird"})
+	assert.Contains(t, out, "\n         second item\n         third")
+}
+
 func TestWrap(t *testing.T) {
 	const text = "one two three four five six seven"
 	assert.Equal(t, "one two three four\n    five six seven", Wrap(text, 24, 4))
