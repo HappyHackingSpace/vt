@@ -41,15 +41,20 @@ func syncTemplatesRepo(ctx context.Context, repoPath string) error {
 		return fmt.Errorf("%s is not a git repository, move it away and run the command again", repoPath)
 	}
 
-	// Clone next to repoPath and move the result, so that an interrupted clone
-	// never looks like a complete templates repository.
-	log.Info().Msgf("cloning %s", TemplateRemoteRepository)
+	return cloneTemplatesRepo(ctx, TemplateRemoteRepository, repoPath)
+}
+
+// cloneTemplatesRepo clones source to repoPath, which is missing or empty. It
+// clones next to repoPath and moves the result, so that an interrupted clone
+// never looks like a complete templates repository.
+func cloneTemplatesRepo(ctx context.Context, source, repoPath string) error {
+	log.Info().Msgf("cloning %s", source)
 	partial := repoPath + ".partial"
 	if err := os.RemoveAll(partial); err != nil {
 		return err
 	}
-	_, err = git.PlainCloneContext(ctx, partial, false, &git.CloneOptions{
-		URL:   TemplateRemoteRepository,
+	_, err := git.PlainCloneContext(ctx, partial, false, &git.CloneOptions{
+		URL:   source,
 		Depth: 1,
 	})
 	if err != nil {

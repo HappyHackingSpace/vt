@@ -176,3 +176,26 @@ func TestSyncTemplatesStopsWhenInterrupted(t *testing.T) {
 	assert.ErrorIs(t, SyncTemplates(ctx, clone), context.DeadlineExceeded)
 	assert.Less(t, time.Since(start), 10*time.Second)
 }
+
+// TestCloneTemplatesRepo covers the first run of vt on a machine.
+func TestCloneTemplatesRepo(t *testing.T) {
+	upstream := t.TempDir()
+	_, err := git.PlainInit(upstream, false)
+	require.NoError(t, err)
+	commitFile(t, upstream, "a", "1")
+
+	home := t.TempDir()
+	clone := filepath.Join(home, "templates")
+	require.NoError(t, os.Mkdir(clone, 0o750))
+	// An interrupted clone left this behind.
+	require.NoError(t, os.MkdirAll(filepath.Join(clone+".partial", ".git"), 0o750))
+
+	require.NoError(t, cloneTemplatesRepo(t.Context(), upstream, clone))
+	assert.FileExists(t, filepath.Join(clone, "a"))
+	assert.NoDirExists(t, clone+".partial")
+
+	failed := filepath.Join(home, "failed")
+	assert.Error(t, cloneTemplatesRepo(t.Context(), filepath.Join(home, "no-upstream"), failed))
+	assert.NoDirExists(t, failed)
+	assert.NoDirExists(t, failed+".partial")
+}

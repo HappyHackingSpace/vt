@@ -9,15 +9,17 @@ func init() {
 	if AppVersion != "dev" {
 		return
 	}
-	info, ok := debug.ReadBuildInfo()
-	if !ok {
-		return
+	if info, ok := debug.ReadBuildInfo(); ok {
+		AppVersion = versionFrom(info)
 	}
+}
+
+// versionFrom returns the module version, or the revision of a source build
+// without a module version.
+func versionFrom(info *debug.BuildInfo) string {
 	if v := info.Main.Version; v != "" && v != "(devel)" {
-		AppVersion = v
-		return
+		return v
 	}
-	// Source build without a module version: expose the VCS revision.
 	var revision, modified string
 	for _, s := range info.Settings {
 		switch s.Key {
@@ -27,13 +29,12 @@ func init() {
 			modified = s.Value
 		}
 	}
-	if revision != "" {
-		if len(revision) > 12 {
-			revision = revision[:12]
-		}
-		AppVersion = "dev-" + revision
-		if modified == "true" {
-			AppVersion += "-dirty"
-		}
+	if revision == "" {
+		return "dev"
 	}
+	version := "dev-" + revision[:min(len(revision), 12)]
+	if modified == "true" {
+		version += "-dirty"
+	}
+	return version
 }

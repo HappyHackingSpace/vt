@@ -2,7 +2,9 @@ package cli
 
 import (
 	"fmt"
+	"os"
 
+	"github.com/happyhackingspace/vt/internal/ui"
 	templ "github.com/happyhackingspace/vt/pkg/template"
 	"github.com/spf13/cobra"
 )
@@ -10,6 +12,7 @@ import (
 func (c *CLI) newInspectCommand() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:     "inspect",
+		Aliases: []string{"info"},
 		Args:    cobra.NoArgs,
 		PreRunE: requireID,
 		Short:   "Show the details of a template or playbook",
@@ -26,12 +29,12 @@ func (c *CLI) newInspectCommand() *cobra.Command {
 			}
 
 			if template, err := templ.GetByID(c.app.Templates, templateID); err == nil {
-				fmt.Println(template.String())
+				fmt.Println(ui.Details(ui.NewStyle(os.Stdout), template.Fields()...))
 				return nil
 			}
 
 			if pb, err := templ.GetPlaybookByID(c.app.Playbooks, templateID); err == nil {
-				fmt.Println(pb.String())
+				fmt.Println(ui.Details(ui.NewStyle(os.Stdout), pb.Fields()...))
 				return nil
 			}
 

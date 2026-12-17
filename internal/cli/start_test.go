@@ -5,9 +5,11 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/happyhackingspace/vt/internal/app"
+	"github.com/happyhackingspace/vt/internal/ui"
 	"github.com/happyhackingspace/vt/pkg/provider"
 	tmpl "github.com/happyhackingspace/vt/pkg/template"
 	"github.com/spf13/cobra"
@@ -48,6 +50,12 @@ func (f *fakeProvider) List(context.Context) ([]provider.ListDeployment, error) 
 // and the unknown template vt-missing.
 func newRoot(t *testing.T, fake *fakeProvider) *cobra.Command {
 	t.Helper()
+	return newCLI(t, fake).rootCmd
+}
+
+// newCLI is newRoot for a test that calls a method of CLI.
+func newCLI(t *testing.T, fake *fakeProvider) *CLI {
+	t.Helper()
 	repo := t.TempDir()
 	for name, content := range map[string]string{
 		"labs/vt-a/index.yaml": `id: vt-a
@@ -63,15 +71,19 @@ templates: [vt-a, vt-missing]
 		require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o750))
 		require.NoError(t, os.WriteFile(path, []byte(content), 0o600))
 	}
-	return newRootAt(repo, fake)
+	return newCLIAt(repo, fake)
 }
 
 func newRootAt(templatesPath string, fake *fakeProvider) *cobra.Command {
+	return newCLIAt(templatesPath, fake).rootCmd
+}
+
+func newCLIAt(templatesPath string, fake *fakeProvider) *CLI {
 	providers := map[string]provider.Provider{fake.Name(): fake}
-	root := New(app.NewApp(providers, &app.Config{TemplatesPath: templatesPath})).rootCmd
-	root.SetOut(io.Discard)
-	root.SetErr(io.Discard)
-	return root
+	c := New(app.NewApp(providers, &app.Config{TemplatesPath: templatesPath}))
+	c.rootCmd.SetOut(io.Discard)
+	c.rootCmd.SetErr(io.Discard)
+	return c
 }
 
 // captureStdout returns what run writes to os.Stdout.
@@ -116,4 +128,39 @@ func TestStartWarnsWhenDeploymentIsNotListed(t *testing.T) {
 	out, logs := start(listed)
 	assert.Contains(t, out, listed.Addresses[0])
 	assert.NotContains(t, logs, "run 'vt ps'")
+}
+
+// TestStartSummary checks what start prints for a lab that runs: the address,
+// the notes of the template and the command that stops it, with no table border.
+func TestStartSummary(t *testing.T) {
+	addresses := []string{"127.0.0.1:8080 -> 80/tcp (web)", "127.0.0.1:8443 -> 443/tcp (web)"}
+	out := started(ui.Style{}, "vt-a", "docker-compose", addresses, []string{"Log in as admin"})
+
+	assert.Contains(t, out, "✓ vt-a is running")
+	assert.Contains(t, out, "  Address   127.0.0.1:8080 -> 80/tcp (web)\n            127.0.0.1:8443 -> 443/tcp (web)\n")
+	assert.Contains(t, out, "  Notes     Log in as admin\n")
+	assert.Contains(t, out, "  Stop      vt stop --id vt-a\n")
+	assert.NotContains(t, out, "|")
+	assert.Equal(t, "127.0.0.1:8080 -> 80/tcp (web)", addresses[0], "the caller keeps its addresses")
+
+	out = started(ui.Style{}, "vt-a", "docker-compose", nil, nil)
+	assert.Contains(t, out, "the template publishes no port")
+	assert.NotContains(t, out, "Notes")
+}
+
+// TestListIsLineOriented checks that list prints one template on a line with
+// no border, and keeps the count out of stdout.
+func TestListIsLineOriented(t *testing.T) {
+	root := newRoot(t, &fakeProvider{})
+	root.SetArgs([]string{"list"})
+	var out string
+	count := capture(t, &os.Stderr, func() {
+		out = captureStdout(t, func() { require.NoError(t, root.Execute()) })
+	})
+
+	lines := strings.Split(strings.TrimSpace(out), "\n")
+	require.Len(t, lines, 2, out)
+	assert.Equal(t, []string{"ID", "NAME", "TYPE", "TAGS"}, strings.Fields(lines[0]))
+	assert.Equal(t, []string{"vt-a", "A", "Lab", "t"}, strings.Fields(lines[1]))
+	assert.Contains(t, count, "1 templates")
 }

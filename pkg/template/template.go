@@ -6,71 +6,82 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/jedib0t/go-pretty/v6/table"
+	"github.com/happyhackingspace/vt/internal/ui"
 )
 
 // Template represents a vulnerable target environment configuration.
 type Template struct {
-	ID             string                    `yaml:"id"`
-	Info           Info                      `yaml:"info"`
+	ID             string                    `yaml:"id" jsonschema:"required"`
+	Info           Info                      `yaml:"info" jsonschema:"required"`
 	ProofOfConcept map[string]any            `yaml:"poc"`
 	Remediation    []string                  `yaml:"remediation"`
-	Providers      map[string]ProviderConfig `yaml:"providers"`
+	Providers      map[string]ProviderConfig `yaml:"providers" jsonschema:"required,minProperties=1"`
 	PostInstall    []string                  `yaml:"post-install"`
+	// Dir is the directory that the template was loaded from. It is empty for a
+	// template that did not come from LoadRepo.
+	Dir string `yaml:"-"`
 }
 
 // Info contains metadata about a template.
 type Info struct {
-	Name             string   `yaml:"name"`
+	Name             string   `yaml:"name" jsonschema:"required,minLength=1"`
 	Description      string   `yaml:"description"`
-	Author           string   `yaml:"author"`
-	Targets          []string `yaml:"targets"`
-	Type             string   `yaml:"type"`
+	Author           string   `yaml:"author" jsonschema:"required,minLength=1"`
+	Targets          []string `yaml:"targets" jsonschema:"required,minItems=1"`
+	Type             string   `yaml:"type" jsonschema:"required,minLength=1"`
 	AffectedVersions []string `yaml:"affected_versions"`
 	FixedVersion     string   `yaml:"fixed_version"`
+	Cve              string   `yaml:"cve"`
 	Cwe              string   `yaml:"cwe"`
 	Cvss             Cvss     `yaml:"cvss"`
-	Tags             []string `yaml:"tags"`
+	Difficulty       string   `yaml:"difficulty"`
+	Tags             []string `yaml:"tags" jsonschema:"required,minItems=1"`
 	References       []string `yaml:"references"`
 }
 
 // ProviderConfig contains configuration for a specific provider.
 type ProviderConfig struct {
-	Path string `yaml:"path"`
+	Path string `yaml:"path" jsonschema:"required"`
 }
 
 // Cvss represents Common Vulnerability Scoring System information.
 type Cvss struct {
-	Score   string `yaml:"score"`
-	Metrics string `yaml:"metrics"`
+	Score    string `yaml:"score"`
+	Severity string `yaml:"severity"`
+	Metrics  string `yaml:"metrics"`
 }
 
-// String returns template fields as a table.
+// String returns the fields of the template that have a value, one on a line.
 func (t Template) String() string {
-	tw := table.NewWriter()
-	tw.AppendRow(table.Row{"ID", t.ID})
-	tw.AppendRow(table.Row{"Name", t.Info.Name})
-	tw.AppendRow(table.Row{"Description", t.Info.Description})
-	tw.AppendRow(table.Row{"Author", t.Info.Author})
-	tw.AppendRow(table.Row{"Type", t.Info.Type})
-	tw.AppendRow(table.Row{"Targets", formatList(t.Info.Targets)})
-	tw.AppendRow(table.Row{"Affected Versions", formatList(t.Info.AffectedVersions)})
-	tw.AppendRow(table.Row{"Fixed Version", t.Info.FixedVersion})
-	tw.AppendRow(table.Row{"CWE", t.Info.Cwe})
-	tw.AppendRow(table.Row{"CVSS Score", t.Info.Cvss.Score})
-	tw.AppendRow(table.Row{"CVSS Metrics", t.Info.Cvss.Metrics})
-	tw.AppendRow(table.Row{"Tags", formatList(t.Info.Tags)})
-	tw.AppendRow(table.Row{"References", formatList(t.Info.References)})
-	tw.AppendRow(table.Row{"Proof of Concept", formatPoc(t.ProofOfConcept)})
-	tw.AppendRow(table.Row{"Remediation", formatList(t.Remediation)})
-	tw.AppendRow(table.Row{"Providers", formatProviders(t.Providers)})
-	tw.AppendRow(table.Row{"Post Install", formatList(t.PostInstall)})
+	return ui.Details(ui.Style{}, t.Fields()...)
+}
 
-	tw.Style().Options.DrawBorder = true
-	tw.Style().Options.SeparateRows = true
-	tw.Style().Options.SeparateColumns = true
-
-	return tw.Render()
+// Fields returns the details of the template as name and value pairs, in the
+// order that "vt inspect" shows them. The value of a field that the template
+// does not set is empty.
+func (t Template) Fields() [][2]string {
+	return [][2]string{
+		{"ID", t.ID},
+		{"Name", t.Info.Name},
+		{"Description", t.Info.Description},
+		{"Author", t.Info.Author},
+		{"Type", t.Info.Type},
+		{"Difficulty", t.Info.Difficulty},
+		{"Targets", formatList(t.Info.Targets)},
+		{"Affected Versions", formatList(t.Info.AffectedVersions)},
+		{"Fixed Version", t.Info.FixedVersion},
+		{"CVE", t.Info.Cve},
+		{"CWE", t.Info.Cwe},
+		{"Severity", t.Info.Cvss.Severity},
+		{"CVSS Score", t.Info.Cvss.Score},
+		{"CVSS Metrics", t.Info.Cvss.Metrics},
+		{"Tags", strings.Join(t.Info.Tags, ", ")},
+		{"References", formatList(t.Info.References)},
+		{"Proof of Concept", formatPoc(t.ProofOfConcept)},
+		{"Remediation", formatList(t.Remediation)},
+		{"Providers", formatProviders(t.Providers)},
+		{"Post Install", formatList(t.PostInstall)},
+	}
 }
 
 // GetByID retrieves a template by its ID from the given templates map.
@@ -119,8 +130,5 @@ func formatProviders(providers map[string]ProviderConfig) string {
 }
 
 func formatList(items []string) string {
-	if len(items) == 0 {
-		return ""
-	}
 	return strings.Join(items, "\n")
 }

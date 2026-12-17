@@ -3,14 +3,12 @@ package template
 import (
 	"errors"
 	"fmt"
-	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
-	"slices"
 	"strings"
 
-	"github.com/jedib0t/go-pretty/v6/table"
+	"github.com/happyhackingspace/vt/internal/ui"
 	"github.com/rs/zerolog/log"
 )
 
@@ -79,47 +77,21 @@ func GetPlaybookByID(playbooks map[string]Playbook, id string) (*Playbook, error
 	return &pb, nil
 }
 
-// ListPlaybooks prints all available playbooks as a table, sorted by ID.
-func ListPlaybooks(playbooks map[string]Playbook) {
-	t := table.NewWriter()
-	t.SetStyle(table.StyleDefault)
-	t.SetOutputMirror(os.Stdout)
-	t.AppendHeader(table.Row{"ID", "Name", "Author", "Templates"})
-
-	for _, id := range slices.Sorted(maps.Keys(playbooks)) {
-		pb := playbooks[id]
-		t.AppendRow(table.Row{
-			pb.ID,
-			pb.Info.Name,
-			pb.Info.Author,
-			strings.Join(pb.Templates, "\n"),
-		})
-	}
-
-	if t.Length() == 0 {
-		fmt.Println("No playbooks found")
-		return
-	}
-
-	t.SetCaption("there are %d playbooks", t.Length())
-	t.SetIndexColumn(0)
-	t.Render()
+// String returns the fields of the playbook that have a value, one on a line.
+func (pb Playbook) String() string {
+	return ui.Details(ui.Style{}, pb.Fields()...)
 }
 
-// String returns playbook fields as a table.
-func (pb Playbook) String() string {
-	tw := table.NewWriter()
-	tw.AppendRow(table.Row{"ID", pb.ID})
-	tw.AppendRow(table.Row{"Name", pb.Info.Name})
-	tw.AppendRow(table.Row{"Author", pb.Info.Author})
-	tw.AppendRow(table.Row{"Description", pb.Info.Description})
-	tw.AppendRow(table.Row{"Templates", strings.Join(pb.Templates, "\n")})
-
-	tw.Style().Options.DrawBorder = true
-	tw.Style().Options.SeparateRows = true
-	tw.Style().Options.SeparateColumns = true
-
-	return tw.Render()
+// Fields returns the details of the playbook as name and value pairs, like
+// Template.Fields.
+func (pb Playbook) Fields() [][2]string {
+	return [][2]string{
+		{"ID", pb.ID},
+		{"Name", pb.Info.Name},
+		{"Author", pb.Info.Author},
+		{"Description", pb.Info.Description},
+		{"Templates", strings.Join(pb.Templates, "\n")},
+	}
 }
 
 // Validate checks that the playbook has the required fields.

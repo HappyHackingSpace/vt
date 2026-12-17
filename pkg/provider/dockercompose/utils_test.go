@@ -56,6 +56,18 @@ providers: {docker-compose: {path: docker-compose.yaml}}
 	return project, logs.String()
 }
 
+// TestLoadComposeProjectUsesTheLoadedTemplate checks that start runs the files
+// of the template that the user saw, without a second search for its ID.
+func TestLoadComposeProjectUsesTheLoadedTemplate(t *testing.T) {
+	dir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "lab.yaml"), []byte("services: {web: {image: busybox}}"), 0o600))
+	project, err := loadComposeProject(t.Context(), tmpl.Template{
+		ID: "vt-x", Dir: dir, Providers: map[string]tmpl.ProviderConfig{tmpl.DockerComposeProvider: {Path: "lab.yaml"}},
+	}, t.TempDir())
+	require.NoError(t, err)
+	assert.Equal(t, []string{"web"}, project.ServiceNames())
+}
+
 // TestLoadComposeProjectBindsLoopback checks the safety rule on the path that
 // start uses: no published port of a template is reachable from the network.
 func TestLoadComposeProjectBindsLoopback(t *testing.T) {

@@ -9,7 +9,10 @@ import (
 
 var (
 	// The ID is also the Compose project name, so two IDs never share a deployment.
-	templateIDRegex     = regexp.MustCompile(`^vt-[a-z0-9][a-z0-9_-]*$`)
+	templateIDRegex = regexp.MustCompile(`^vt-[a-z0-9][a-z0-9_-]*$`)
+	// providerPathPattern is the part of the provider path rules that a schema
+	// can say: the file is a YAML file.
+	providerPathPattern = `\.ya?ml$`
 	allowedProviderExts = map[string]bool{
 		".yml":  true,
 		".yaml": true,

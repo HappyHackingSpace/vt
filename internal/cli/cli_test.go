@@ -1,15 +1,19 @@
 package cli
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/happyhackingspace/vt/internal/app"
+	"github.com/happyhackingspace/vt/internal/ui"
 	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -30,7 +34,7 @@ func TestCommandsRejectPositionalArgs(t *testing.T) {
 	}
 	walk(root)
 
-	assert.Len(t, root.Commands(), 7)
+	assert.Len(t, root.Commands(), 9)
 
 	// A parent command must also fail on a mistyped subcommand.
 	for _, args := range [][]string{{"playbook", "rnu"}, {"list", "xss"}} {
@@ -38,6 +42,16 @@ func TestCommandsRejectPositionalArgs(t *testing.T) {
 		root.SetOut(io.Discard)
 		root.SetErr(io.Discard)
 		assert.Error(t, root.Execute(), "%v", args)
+	}
+}
+
+// TestAliases checks that the names of other tools reach the same command.
+func TestAliases(t *testing.T) {
+	root := newRoot(t, &fakeProvider{})
+	for alias, name := range map[string]string{"status": "ps", "info": "inspect"} {
+		cmd, _, err := root.Find([]string{alias})
+		require.NoError(t, err)
+		assert.Equal(t, name, cmd.Name())
 	}
 }
 
@@ -63,7 +77,7 @@ func TestCommandsRejectEmptyID(t *testing.T) {
 	root.SetOut(io.Discard)
 	root.SetErr(io.Discard)
 
-	for _, command := range [][]string{{"start"}, {"stop"}, {"inspect"}, {"playbook", "run"}, {"playbook", "stop"}} {
+	for _, command := range [][]string{{"start"}, {"stop"}, {"inspect"}, {"logs"}, {"playbook", "run"}, {"playbook", "stop"}} {
 		for _, id := range []string{"", " "} {
 			root.SetArgs(append(command, "--id", id))
 			assert.ErrorContains(t, root.Execute(), "--id is empty", "%v %q", command, id)
@@ -116,7 +130,7 @@ func TestStdoutHoldsOnlyData(t *testing.T) {
 		root.SetArgs([]string{"inspect", "--id", "vt-a"})
 		assert.NoError(t, root.Execute())
 	})
-	assert.True(t, strings.HasPrefix(out, "+--"), out)
+	assert.True(t, strings.HasPrefix(out, "  ID         vt-a\n"), out)
 	assert.NotContains(t, out, "\x1b")
 }
 
@@ -217,4 +231,62 @@ func TestBannerOnlyInRootHelp(t *testing.T) {
 		})
 		assert.Equal(t, want, count, "vt %s", args)
 	}
+}
+
+// TestHelp checks the help the user sees: the commands are in groups, and no
+// command is left outside of them.
+func TestHelp(t *testing.T) {
+	root := newRoot(t, &fakeProvider{})
+	var out bytes.Buffer
+	root.SetOut(&out)
+	root.SetArgs([]string{"--help"})
+	captureStdout(t, func() { require.NoError(t, root.Execute()) })
+
+	help := out.String()
+	for _, group := range []string{
+		"Find a lab:\n  inspect ", "Run a lab:\n  logs ", "More:\n  completion ", "Examples:\n  vt list ", "Flags:\n",
+	} {
+		assert.Contains(t, help, group)
+	}
+	assert.NotContains(t, help, "Additional Commands:", "a command has no group")
+	assert.NotContains(t, help, "\x1b", "color in output that is not a terminal")
+}
+
+func TestStyledHelp(t *testing.T) {
+	const help = "Start labs.\n\n  Note  two spaces\n\nUsage:\n  vt [command]\n\nExamples:\n  vt list   # find\n\n" +
+		"Run a lab:\n  start   Start a lab\n\nFlags:\n  -h, --help   help for vt\n"
+	assert.Equal(t, help, styledHelp(help, ui.Style{}), "a style without color changes nothing")
+
+	style := ui.AlwaysColor()
+	styled := styledHelp(help, style)
+	for _, want := range []string{
+		"\n  Note  two spaces\n",
+		style.Heading("Usage:") + "\n  vt [command]\n",
+		"  " + style.Name("vt list") + style.Faint("   # find"),
+		style.Heading("Run a lab:") + "\n  " + style.Name("start") + "   Start a lab",
+		"  " + style.Name("-h, --help") + "   help for vt",
+	} {
+		assert.Contains(t, styled, want)
+	}
+}
+
+func TestAge(t *testing.T) {
+	now := time.Date(2026, 12, 17, 12, 0, 0, 0, time.UTC)
+	assert.Equal(t, "3 minutes ago", age(now.Add(-3*time.Minute), now))
+	assert.Equal(t, "2 days ago", age(now.Add(-49*time.Hour), now))
+}
+
+// TestTemplateSchema checks that the schema goes to stdout as JSON and nothing
+// else, so that "vt template --schema > file" gives a usable file.
+func TestTemplateSchema(t *testing.T) {
+	root := New(app.NewApp(nil, app.DefaultConfig())).rootCmd
+	var out bytes.Buffer
+	root.SetOut(&out)
+	root.SetErr(io.Discard)
+	root.SetArgs([]string{"template", "--schema"})
+	require.NoError(t, root.Execute())
+
+	var schema map[string]any
+	require.NoError(t, json.Unmarshal(out.Bytes(), &schema))
+	assert.Equal(t, "vt template", schema["title"])
 }

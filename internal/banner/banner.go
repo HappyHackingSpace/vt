@@ -71,8 +71,8 @@ var (
 	red   = rgb{232, 56, 74}
 )
 
-// logoSize is the width of the logo in columns. One text row shows two pixel
-// rows, so it must be even.
+// logoSize is the width of the logo of the help screen in columns. One text row
+// shows two pixel rows, so a size must be even.
 const logoSize = 20
 
 // logoAt returns the color of the brand mark at a point of its 48x48 SVG
@@ -100,11 +100,11 @@ func logoAt(x, y float64) (rgb, bool) {
 
 // logoPixel returns the average color of one pixel of the scaled logo, and
 // false when most of the pixel is outside the onion.
-func logoPixel(column, row int) (rgb, bool) {
+func logoPixel(size, column, row int) (rgb, bool) {
 	const samples = 8
 	// The onion fills the SVG canvas from 6 to 42.
 	point := func(pixel, sample int) float64 {
-		return 6 + 36*(float64(pixel)+(float64(sample)+0.5)/samples)/logoSize
+		return 6 + 36*(float64(pixel)+(float64(sample)+0.5)/samples)/float64(size)
 	}
 
 	var sum rgb
@@ -129,9 +129,9 @@ func logoPixel(column, row int) (rgb, bool) {
 }
 
 // logoCell returns one character that shows two pixels, one above the other.
-func logoCell(column, row int, mode colorMode) string {
-	top, hasTop := logoPixel(column, row)
-	bottom, hasBottom := logoPixel(column, row+1)
+func logoCell(size, column, row int, mode colorMode) string {
+	top, hasTop := logoPixel(size, column, row)
+	bottom, hasBottom := logoPixel(size, column, row+1)
 	if mode == noColor {
 		// Only the bright pixels are drawn, so the rings stay visible.
 		hasTop, hasBottom = hasTop && top[0] > 127, hasBottom && bottom[0] > 127
@@ -193,6 +193,22 @@ func nearest256(c rgb) int {
 	return best
 }
 
+// Logo returns the lines of the logo, size columns wide and half as many lines
+// high, in the colors of the terminal. The size must be even.
+func Logo(size int) []string {
+	return logo(size, detectColorMode(runtime.GOOS, os.Getenv))
+}
+
+func logo(size int, mode colorMode) []string {
+	lines := make([]string, size/2)
+	for line := range lines {
+		for column := range size {
+			lines[line] += logoCell(size, column, 2*line, mode)
+		}
+	}
+	return lines
+}
+
 // render returns the logo with the name and version next to it and a random
 // quote below it.
 func render(mode colorMode) string {
@@ -205,11 +221,8 @@ func render(mode colorMode) string {
 	}
 
 	var b strings.Builder
-	for line := range logoSize / 2 {
-		b.WriteString("  ")
-		for column := range logoSize {
-			b.WriteString(logoCell(column, 2*line, mode))
-		}
+	for line, drawn := range logo(logoSize, mode) {
+		b.WriteString("  " + drawn)
 		if text[line] != "" {
 			b.WriteString("   " + text[line])
 		}

@@ -155,6 +155,10 @@ func TestLoadRepo_DuplicateIDKeepsFirst(t *testing.T) {
 			_, workingDir, err := GetDockerComposePath("vt-dup", repo)
 			assert.NoError(t, err)
 			assert.Equal(t, filepath.Join(repo, dirs[0], "vt-dup"), workingDir)
+
+			_, workingDir, err = templates["vt-dup"].DockerComposePath()
+			assert.NoError(t, err)
+			assert.Equal(t, filepath.Join(repo, dirs[0], "vt-dup"), workingDir)
 		})
 	}
 }
@@ -308,5 +312,7 @@ post-install: ["\e[2Jfake"]
 	assert.NoError(t, os.WriteFile(compose, nil, 0600))
 	assert.NoError(t, os.Symlink(compose, filepath.Join(labs, "vt-compose-link", "docker-compose.yaml")))
 	_, _, err = GetDockerComposePath("vt-compose-link", repo)
+	assert.ErrorContains(t, err, "invalid docker-compose path")
+	_, _, err = templates["vt-compose-link"].DockerComposePath()
 	assert.ErrorContains(t, err, "invalid docker-compose path")
 }

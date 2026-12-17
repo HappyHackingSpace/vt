@@ -154,18 +154,29 @@ func (c *CLI) newPlaybookStopCommand() *cobra.Command {
 
 // newPlaybookListCommand creates the playbook list subcommand.
 func (c *CLI) newPlaybookListCommand() *cobra.Command {
-	return &cobra.Command{
+	cmd := &cobra.Command{
 		Use:     "list",
 		Args:    cobra.NoArgs,
 		Short:   "List all available playbooks",
 		Example: `  vt playbook list`,
 		RunE: func(cmd *cobra.Command, _ []string) error {
+			onScreen, err := wantsScreen(cmd)
+			if err != nil {
+				return err
+			}
+
 			if err := c.app.LoadTemplates(cmd.Context()); err != nil {
 				return err
 			}
 
-			tmpl.ListPlaybooks(c.app.Playbooks)
+			if onScreen && len(c.app.Playbooks) > 0 {
+				return c.runScreen(cmd.Context(), pagePlaybooks, "", nil)
+			}
+			printPlaybooks(c.app.Playbooks)
 			return nil
 		},
 	}
+
+	addPlainFlag(cmd)
+	return cmd
 }

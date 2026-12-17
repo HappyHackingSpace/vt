@@ -5,27 +5,39 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
+	"os"
 	"slices"
+	"strconv"
+	"strings"
+	"sync"
 	"time"
 
+	"github.com/docker/cli/cli/command"
 	"github.com/docker/compose/v2/pkg/api"
 	"github.com/docker/compose/v2/pkg/compose"
 	"github.com/happyhackingspace/vt/pkg/provider"
 	tmpl "github.com/happyhackingspace/vt/pkg/template"
 	"github.com/rs/zerolog/log"
+	"github.com/sirupsen/logrus"
 )
 
-var _ provider.Provider = &DockerCompose{}
+var (
+	_ provider.Provider  = &DockerCompose{}
+	_ provider.LogReader = &DockerCompose{}
+)
 
 // DockerCompose implements the Provider interface using Docker Compose.
 type DockerCompose struct {
 	templatesPath string
+	// stderr is where a start reports its progress.
+	stderr io.Writer
 }
 
 // NewDockerCompose creates a new DockerCompose provider that reads the
 // compose files from the templates repository at templatesPath.
 func NewDockerCompose(templatesPath string) *DockerCompose {
-	return &DockerCompose{templatesPath: templatesPath}
+	return &DockerCompose{templatesPath: templatesPath, stderr: os.Stderr}
 }
 
 // Name returns the provider name.
@@ -39,8 +51,17 @@ func (d *DockerCompose) Name() string {
 // deployment that was there before, and also a volume that was there before,
 // because it can hold data of the user. A container that exits with an error
 // right after the start is an error too, but the deployment stays for its logs.
+// Start waits for the health checks of the containers for up to healthTimeout.
+// A lab that is not healthy then still runs, so that is only a warning.
 func (d *DockerCompose) Start(ctx context.Context, template *tmpl.Template) error {
-	dockerCli, err := createDockerCLI()
+	// Compose and the image build write to output and not to the terminal.
+	output := newStartOutput(d.stderr)
+	defer output.done()
+	// Compose logs its warnings with logrus, straight to stderr.
+	warnings := logrus.StandardLogger().Out
+	logrus.SetOutput(output)
+	defer logrus.SetOutput(warnings)
+	dockerCli, err := createDockerCLI(command.WithCombinedStreams(output))
 	if err != nil {
 		return err
 	}
@@ -63,9 +84,15 @@ func (d *DockerCompose) Start(ctx context.Context, template *tmpl.Template) erro
 		return err
 	}
 
-	err = runComposeUp(ctx, dockerCli, project)
-	if err != nil && len(containers) == 0 {
-		log.Info().Msgf("start failed, removing what it created for %s", template.ID)
+	created, err := runComposeUp(ctx, dockerCli, project, output)
+	if err != nil && ctx.Err() == nil {
+		output.done()
+		log.Error().Msg("start failed, the last lines of its output:")
+		output.printTail()
+	}
+	// A failed build created nothing, so there is nothing to remove.
+	if err != nil && len(containers) == 0 && created {
+		output.setStep("removing what the start created")
 		// ctx can be canceled already, and the cleanup must still run.
 		// shortcut: when a volume was there before, the new ones stay too; remove
 		// them by name when that leaves volumes behind in practice.
@@ -80,7 +107,17 @@ func (d *DockerCompose) Start(ctx context.Context, template *tmpl.Template) erro
 	if err != nil {
 		return err
 	}
-	return crashError(template.ID, containers)
+	if err := crashError(template.ID, containers); err != nil {
+		return err
+	}
+	output.done()
+	switch stackHealth(containers) {
+	case "unhealthy":
+		log.Warn().Msgf("%s runs, but its health check fails: read 'vt logs --id %s'", template.ID, template.ID)
+	case "starting":
+		log.Warn().Msgf("%s runs, but it is not ready after %s: look at 'vt ps' later", template.ID, healthTimeout)
+	}
+	return nil
 }
 
 // crashError returns an error that names the containers that exited with an
@@ -89,8 +126,8 @@ func crashError(templateID string, containers []api.ContainerSummary) error {
 	var errs []error
 	for _, c := range containers {
 		if c.State == "exited" && c.ExitCode != 0 {
-			errs = append(errs, fmt.Errorf("service %s exited with code %d: read 'docker logs %s', then run 'vt stop --id %s'",
-				c.Service, c.ExitCode, c.Name, templateID))
+			errs = append(errs, fmt.Errorf("service %s exited with code %d: read 'vt logs --id %s', then run 'vt stop --id %s'",
+				c.Service, c.ExitCode, templateID, templateID))
 		}
 	}
 	return errors.Join(errs...)
@@ -143,6 +180,20 @@ func stackStatus(containers []api.ContainerSummary) string {
 	}
 }
 
+// stackHealth summarizes the health checks of the running containers. The worst
+// one counts: "unhealthy", then "starting", then "healthy". It is empty when no
+// running container has a health check.
+func stackHealth(containers []api.ContainerSummary) string {
+	for _, health := range []string{"unhealthy", "starting", "healthy"} {
+		if slices.ContainsFunc(containers, func(c api.ContainerSummary) bool {
+			return c.State == "running" && c.Health == health
+		}) {
+			return health
+		}
+	}
+	return ""
+}
+
 // List returns all vt deployments discovered from Docker, also the ones whose
 // containers exited, so that a broken deployment stays visible and can be
 // stopped. A Compose project without the vt label belongs to someone else and is
@@ -152,6 +203,8 @@ func (d *DockerCompose) List(ctx context.Context) ([]provider.ListDeployment, er
 	if err != nil {
 		return nil, err
 	}
+
+	defer closeDockerCLI(dockerCli)
 
 	stacks, err := listVTProjects(ctx, dockerCli)
 	if err != nil {
@@ -179,6 +232,7 @@ func (d *DockerCompose) List(ctx context.Context) ([]provider.ListDeployment, er
 			ProviderName: d.Name(),
 			TemplateID:   containers[i].Labels[templateIDLabel],
 			Status:       stackStatus(containers),
+			Health:       stackHealth(containers),
 			CreatedAt:    time.Unix(created, 0),
 			Addresses:    publishedAddresses(containers),
 		})
@@ -186,3 +240,45 @@ func (d *DockerCompose) List(ctx context.Context) ([]provider.ListDeployment, er
 
 	return deployments, nil
 }
+
+// Logs returns the last lines that each container of the deployment printed.
+// Like Stop, it does not need the template files.
+func (d *DockerCompose) Logs(ctx context.Context, templateID string, lines int) (string, error) {
+	dockerCli, err := createDockerCLI()
+	if err != nil {
+		return "", err
+	}
+	defer closeDockerCLI(dockerCli)
+
+	containers, err := deploymentContainers(ctx, dockerCli, templateID)
+	if err != nil {
+		return "", err
+	}
+	if len(containers) == 0 {
+		return "", errors.New("deployment not running")
+	}
+
+	var out logLines
+	err = compose.NewComposeService(dockerCli).Logs(ctx, toProjectName(templateID), &out,
+		api.LogOptions{Tail: strconv.Itoa(lines)})
+	return out.text.String(), err
+}
+
+// logLines collects the log lines of a deployment. Compose reads the
+// containers at the same time, so it needs the lock.
+type logLines struct {
+	mu   sync.Mutex
+	text strings.Builder
+}
+
+func (l *logLines) Log(container, message string) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	for line := range strings.SplitSeq(strings.TrimRight(message, "\n"), "\n") {
+		l.text.WriteString(container + " | " + line + "\n")
+	}
+}
+
+func (l *logLines) Err(container, message string) { l.Log(container, message) }
+
+func (l *logLines) Status(string, string) {}

@@ -6,12 +6,14 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"regexp"
 	"slices"
 	"strings"
 
 	"github.com/happyhackingspace/vt/internal/app"
 	"github.com/happyhackingspace/vt/internal/banner"
 	"github.com/happyhackingspace/vt/internal/logger"
+	"github.com/happyhackingspace/vt/internal/ui"
 	"github.com/rs/zerolog"
 	"github.com/spf13/cobra"
 )
@@ -79,7 +81,12 @@ Documentation: https://github.com/HappyHackingSpace/vt/wiki`,
 		if cmd == c.rootCmd {
 			printBanner()
 		}
+		out := cmd.OutOrStdout()
+		var help strings.Builder
+		cmd.SetOut(&help)
 		defaultHelp(cmd, args)
+		cmd.SetOut(out)
+		cmd.Print(styledHelp(help.String(), ui.NewStyle(out)))
 	})
 
 	// Setup root flags
@@ -87,14 +94,20 @@ Documentation: https://github.com/HappyHackingSpace/vt/wiki`,
 		fmt.Sprintf("Set the verbosity level for logs (%s)", levels))
 	completeFlag(c.rootCmd, "verbosity", func(*cobra.Command, string) []cobra.Completion { return logLevels })
 
-	// Register all subcommands
-	c.rootCmd.AddCommand(c.newStartCommand())
-	c.rootCmd.AddCommand(c.newStopCommand())
-	c.rootCmd.AddCommand(c.newPsCommand())
-	c.rootCmd.AddCommand(c.newListCommand())
-	c.rootCmd.AddCommand(c.newTemplateCommand())
-	c.rootCmd.AddCommand(c.newInspectCommand())
-	c.rootCmd.AddCommand(c.newPlaybookCommand())
+	c.addGroup("find", "Find a lab:", c.newListCommand(), c.newInspectCommand(), c.newUICommand())
+	c.addGroup("run", "Run a lab:", c.newStartCommand(), c.newPsCommand(), c.newLogsCommand(), c.newStopCommand())
+	c.addGroup("more", "More:", c.newPlaybookCommand(), c.newTemplateCommand())
+	c.rootCmd.SetHelpCommandGroupID("more")
+	c.rootCmd.SetCompletionCommandGroupID("more")
+}
+
+// addGroup registers commands that the help shows together under title.
+func (c *CLI) addGroup(id, title string, commands ...*cobra.Command) {
+	c.rootCmd.AddGroup(&cobra.Group{ID: id, Title: title})
+	for _, command := range commands {
+		command.GroupID = id
+		c.rootCmd.AddCommand(command)
+	}
 }
 
 // Run executes the CLI and returns any error. Canceling ctx stops the command.
@@ -119,4 +132,32 @@ func requireID(cmd *cobra.Command, _ []string) error {
 		return errors.New("--id is empty")
 	}
 	return nil
+}
+
+// helpEntry matches a help line with two columns: a command, a flag or an
+// example, and the text that explains it.
+var helpEntry = regexp.MustCompile(`^( +)(\S.*?)( {2,}.*)$`)
+
+// styledHelp adds color to the help text of cobra: section titles are bold, and
+// commands, flags and examples stand out from the text that explains them.
+func styledHelp(help string, style ui.Style) string {
+	lines := strings.Split(help, "\n")
+	section := ""
+	for i, line := range lines {
+		if strings.HasSuffix(line, ":") && !strings.HasPrefix(line, " ") {
+			section = line
+			lines[i] = style.Heading(line)
+			continue
+		}
+		entry := helpEntry.FindStringSubmatch(line)
+		if section == "" || entry == nil {
+			continue
+		}
+		text := entry[3]
+		if section == "Examples:" {
+			text = style.Faint(text)
+		}
+		lines[i] = entry[1] + style.Name(entry[2]) + text
+	}
+	return strings.Join(lines, "\n")
 }
