@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"io"
 	"os"
 	"path/filepath"
 	"testing"
@@ -8,6 +9,7 @@ import (
 	"github.com/happyhackingspace/vt/internal/app"
 	"github.com/happyhackingspace/vt/pkg/provider"
 	tmpl "github.com/happyhackingspace/vt/pkg/template"
+	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -17,6 +19,7 @@ type fakeProvider struct {
 	deployments []provider.ListDeployment
 	startErr    error
 	listErr     error
+	stopErr     error
 	stopped     []string
 }
 
@@ -24,10 +27,41 @@ func (f *fakeProvider) Name() string               { return "docker-compose" }
 func (f *fakeProvider) Start(*tmpl.Template) error { return f.startErr }
 func (f *fakeProvider) Stop(template *tmpl.Template) error {
 	f.stopped = append(f.stopped, template.ID)
-	return nil
+	return f.stopErr
 }
 func (f *fakeProvider) List() ([]provider.ListDeployment, error) {
 	return f.deployments, f.listErr
+}
+
+// newRoot returns the command tree on top of fake and a templates repository
+// that holds one template, vt-a, and one playbook, vt-pb-1, which lists vt-a
+// and the unknown template vt-missing.
+func newRoot(t *testing.T, fake *fakeProvider) *cobra.Command {
+	t.Helper()
+	repo := t.TempDir()
+	for name, content := range map[string]string{
+		"labs/vt-a/index.yaml": `id: vt-a
+info: {name: A, author: a, type: Lab, targets: [t], tags: [t]}
+providers: {docker-compose: {path: docker-compose.yaml}}
+`,
+		"playbooks/vt-pb-1.yaml": `id: vt-pb-1
+info: {name: P}
+templates: [vt-a, vt-missing]
+`,
+	} {
+		path := filepath.Join(repo, name)
+		require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o750))
+		require.NoError(t, os.WriteFile(path, []byte(content), 0o600))
+	}
+	return newRootAt(repo, fake)
+}
+
+func newRootAt(templatesPath string, fake *fakeProvider) *cobra.Command {
+	providers := map[string]provider.Provider{fake.Name(): fake}
+	root := New(app.NewApp(providers, &app.Config{TemplatesPath: templatesPath})).rootCmd
+	root.SetOut(io.Discard)
+	root.SetErr(io.Discard)
+	return root
 }
 
 // captureStdout returns what run writes to os.Stdout, logs included.
@@ -52,9 +86,7 @@ func captureStdout(t *testing.T, run func()) string {
 func TestStartWarnsWhenDeploymentIsNotListed(t *testing.T) {
 	listed := provider.ListDeployment{TemplateID: "vt-a", Addresses: []string{"127.0.0.1:8080 -> 80/tcp (web)"}}
 	start := func(deployments ...provider.ListDeployment) string {
-		templates := map[string]tmpl.Template{"vt-a": {ID: "vt-a"}}
-		providers := map[string]provider.Provider{"docker-compose": &fakeProvider{deployments: deployments}}
-		root := New(app.NewApp(templates, nil, providers, app.DefaultConfig())).rootCmd
+		root := newRoot(t, &fakeProvider{deployments: deployments})
 		root.SetArgs([]string{"start", "--id", "vt-a"})
 		return captureStdout(t, func() { require.NoError(t, root.Execute()) })
 	}

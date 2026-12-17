@@ -35,25 +35,29 @@ func (c *CLI) newPlaybookRunCommand() *cobra.Command {
 		Args:    cobra.NoArgs,
 		PreRunE: requireID,
 		Short:   "Run all templates defined in a playbook file",
-		Run: func(cmd *cobra.Command, _ []string) {
+		RunE: func(cmd *cobra.Command, _ []string) error {
 			playbookID, err := cmd.Flags().GetString("id")
 			if err != nil {
-				log.Fatal().Msgf("%v", err)
+				return err
 			}
 
 			providerName, err := cmd.Flags().GetString("provider")
 			if err != nil {
-				log.Fatal().Msgf("%v", err)
+				return err
 			}
 
 			provider, ok := c.app.GetProvider(providerName)
 			if !ok {
-				log.Fatal().Msgf("provider %s not found", providerName)
+				return fmt.Errorf("provider %s not found", providerName)
+			}
+
+			if err := c.app.LoadTemplates(); err != nil {
+				return err
 			}
 
 			pb, err := tmpl.GetPlaybookByID(c.app.Playbooks, playbookID)
 			if err != nil {
-				log.Fatal().Msgf("%v", err)
+				return err
 			}
 
 			log.Info().Msgf("running playbook '%s' [%s] (%d templates)", pb.Info.Name, pb.ID, len(pb.Templates))
@@ -83,10 +87,11 @@ func (c *CLI) newPlaybookRunCommand() *cobra.Command {
 			}
 
 			if len(failed) > 0 {
-				log.Warn().Msgf("playbook finished with errors — failed templates: %s", strings.Join(failed, ", "))
-			} else {
-				log.Info().Msgf("playbook '%s' completed successfully", pb.Info.Name)
+				return fmt.Errorf("playbook finished with errors, failed templates: %s", strings.Join(failed, ", "))
 			}
+
+			log.Info().Msgf("playbook '%s' completed successfully", pb.Info.Name)
+			return nil
 		},
 	}
 
@@ -108,25 +113,29 @@ func (c *CLI) newPlaybookStopCommand() *cobra.Command {
 		Args:    cobra.NoArgs,
 		PreRunE: requireID,
 		Short:   "Stop all templates defined in a playbook",
-		Run: func(cmd *cobra.Command, _ []string) {
+		RunE: func(cmd *cobra.Command, _ []string) error {
 			playbookID, err := cmd.Flags().GetString("id")
 			if err != nil {
-				log.Fatal().Msgf("%v", err)
+				return err
 			}
 
 			providerName, err := cmd.Flags().GetString("provider")
 			if err != nil {
-				log.Fatal().Msgf("%v", err)
+				return err
 			}
 
 			provider, ok := c.app.GetProvider(providerName)
 			if !ok {
-				log.Fatal().Msgf("provider %s not found", providerName)
+				return fmt.Errorf("provider %s not found", providerName)
+			}
+
+			if err := c.app.LoadTemplates(); err != nil {
+				return err
 			}
 
 			pb, err := tmpl.GetPlaybookByID(c.app.Playbooks, playbookID)
 			if err != nil {
-				log.Fatal().Msgf("%v", err)
+				return err
 			}
 
 			log.Info().Msgf("stopping playbook '%s' [%s] (%d templates)", pb.Info.Name, pb.ID, len(pb.Templates))
@@ -141,10 +150,11 @@ func (c *CLI) newPlaybookStopCommand() *cobra.Command {
 			}
 
 			if len(failed) > 0 {
-				log.Warn().Msgf("playbook stop finished with errors — failed templates: %s", strings.Join(failed, ", "))
-			} else {
-				log.Info().Msgf("playbook '%s' stopped successfully", pb.Info.Name)
+				return fmt.Errorf("playbook stop finished with errors, failed templates: %s", strings.Join(failed, ", "))
 			}
+
+			log.Info().Msgf("playbook '%s' stopped successfully", pb.Info.Name)
+			return nil
 		},
 	}
 
@@ -165,8 +175,13 @@ func (c *CLI) newPlaybookListCommand() *cobra.Command {
 		Use:   "list",
 		Args:  cobra.NoArgs,
 		Short: "List all available playbooks",
-		Run: func(_ *cobra.Command, _ []string) {
+		RunE: func(_ *cobra.Command, _ []string) error {
+			if err := c.app.LoadTemplates(); err != nil {
+				return err
+			}
+
 			tmpl.ListPlaybooks(c.app.Playbooks)
+			return nil
 		},
 	}
 }

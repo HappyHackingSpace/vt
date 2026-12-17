@@ -18,30 +18,34 @@ func (c *CLI) newStartCommand() *cobra.Command {
 		Args:    cobra.NoArgs,
 		PreRunE: requireID,
 		Short:   "Runs selected template on chosen provider",
-		Run: func(cmd *cobra.Command, _ []string) {
+		RunE: func(cmd *cobra.Command, _ []string) error {
 			providerName, err := cmd.Flags().GetString("provider")
 			if err != nil {
-				log.Fatal().Msgf("%v", err)
+				return err
 			}
 
 			templateID, err := cmd.Flags().GetString("id")
 			if err != nil {
-				log.Fatal().Msgf("%v", err)
+				return err
 			}
 
 			prov, ok := c.app.GetProvider(providerName)
 			if !ok {
-				log.Fatal().Msgf("provider %s not found", providerName)
+				return fmt.Errorf("provider %s not found", providerName)
+			}
+
+			if err := c.app.LoadTemplates(); err != nil {
+				return err
 			}
 
 			template, err := tmpl.GetByID(c.app.Templates, templateID)
 			if err != nil {
-				log.Fatal().Msgf("%v", err)
+				return err
 			}
 
 			err = prov.Start(template)
 			if err != nil {
-				log.Fatal().Msgf("%v", err)
+				return err
 			}
 
 			if len(template.PostInstall) > 0 {
@@ -58,7 +62,7 @@ func (c *CLI) newStartCommand() *cobra.Command {
 			deployments, err := prov.List()
 			if err != nil {
 				log.Warn().Msgf("cannot read the address, run 'vt ps': %v", err)
-				return
+				return nil
 			}
 			// List leaves out a deployment whose containers it cannot read.
 			i := slices.IndexFunc(deployments, func(d provider.ListDeployment) bool {
@@ -66,7 +70,7 @@ func (c *CLI) newStartCommand() *cobra.Command {
 			})
 			if i < 0 {
 				log.Warn().Msg("cannot read the address, run 'vt ps'")
-				return
+				return nil
 			}
 			if len(deployments[i].Addresses) == 0 {
 				log.Info().Msg("the template publishes no port")
@@ -74,6 +78,7 @@ func (c *CLI) newStartCommand() *cobra.Command {
 			for _, address := range deployments[i].Addresses {
 				fmt.Printf("  %s\n", address)
 			}
+			return nil
 		},
 	}
 

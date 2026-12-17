@@ -54,6 +54,8 @@ func (c *CLI) setupCommands() {
 				log.Fatal().Msgf("%v", err)
 			}
 			logger.InitWithLevel(verbosityLevel)
+			// The arguments are valid here: an error from now on is not a usage error.
+			cmd.SilenceUsage = true
 		},
 		SilenceErrors: true,
 	}
@@ -99,6 +101,7 @@ func requireID(cmd *cobra.Command, _ []string) error {
 		return err
 	}
 	if strings.TrimSpace(id) == "" {
+		cmd.SilenceUsage = false
 		return errors.New("--id is empty")
 	}
 	return nil

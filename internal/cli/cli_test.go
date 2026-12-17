@@ -1,7 +1,10 @@
 package cli
 
 import (
+	"errors"
 	"io"
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/happyhackingspace/vt/internal/app"
@@ -13,7 +16,7 @@ import (
 // TestCommandsRejectPositionalArgs checks that no command silently ignores a
 // positional argument: "vt list xss" must fail, not list every template.
 func TestCommandsRejectPositionalArgs(t *testing.T) {
-	root := New(app.NewApp(nil, nil, nil, app.DefaultConfig())).rootCmd
+	root := New(app.NewApp(nil, app.DefaultConfig())).rootCmd
 
 	var walk func(cmd *cobra.Command)
 	walk = func(cmd *cobra.Command) {
@@ -54,7 +57,7 @@ func TestParseTags(t *testing.T) {
 // TestCommandsRejectEmptyID checks that an empty --id fails before the command
 // runs: a script that passes an unset variable must not get exit code 0.
 func TestCommandsRejectEmptyID(t *testing.T) {
-	root := New(app.NewApp(nil, nil, nil, app.DefaultConfig())).rootCmd
+	root := New(app.NewApp(nil, app.DefaultConfig())).rootCmd
 	root.SetOut(io.Discard)
 	root.SetErr(io.Discard)
 
@@ -63,5 +66,51 @@ func TestCommandsRejectEmptyID(t *testing.T) {
 			root.SetArgs(append(command, "--id", id))
 			assert.ErrorContains(t, root.Execute(), "--id is empty", "%v %q", command, id)
 		}
+	}
+}
+
+// TestCommandsWithoutTemplates checks that a templates repository that cannot
+// be loaded does not block the commands that need no template. Above all, a
+// running lab must stay stoppable.
+func TestCommandsWithoutTemplates(t *testing.T) {
+	broken := filepath.Join(t.TempDir(), "file")
+	require.NoError(t, os.WriteFile(broken, nil, 0o600))
+	fake := &fakeProvider{}
+
+	for _, args := range [][]string{{"stop", "--id", "vt-a"}, {"ps"}, {"--version"}, {"--help"}} {
+		root := newRootAt(broken, fake)
+		root.SetArgs(args)
+		assert.NoError(t, root.Execute(), "%v", args)
+	}
+	assert.Equal(t, []string{"vt-a"}, fake.stopped)
+
+	root := newRootAt(broken, fake)
+	root.SetArgs([]string{"start", "--id", "vt-a"})
+	assert.ErrorContains(t, root.Execute(), "failed to load templates")
+}
+
+// TestCommandsReturnErrors checks that a command that fails, also in part,
+// returns an error: main turns it into exit code 1.
+func TestCommandsReturnErrors(t *testing.T) {
+	down := errors.New("daemon is down")
+	for name, tt := range map[string]struct {
+		fake fakeProvider
+		args []string
+		want string
+	}{
+		"ps":                  {fakeProvider{listErr: down}, []string{"ps"}, "daemon is down"},
+		"start":               {fakeProvider{startErr: down}, []string{"start", "--id", "vt-a"}, "daemon is down"},
+		"start unknown":       {fakeProvider{}, []string{"start", "--id", "vt-b"}, "vt-b not found"},
+		"stop":                {fakeProvider{stopErr: down}, []string{"stop", "--id", "vt-a"}, "daemon is down"},
+		"playbook run":        {fakeProvider{}, []string{"playbook", "run", "--id", "vt-pb-1"}, "failed templates: vt-missing"},
+		"playbook stop":       {fakeProvider{stopErr: down}, []string{"playbook", "stop", "--id", "vt-pb-1"}, "failed templates: vt-a, vt-missing"},
+		"list and update":     {fakeProvider{}, []string{"template", "--list", "--update"}, "none of the others can be"},
+		"filter without list": {fakeProvider{}, []string{"template", "--filter", "x"}, "--filter can only be used with --list"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			root := newRoot(t, &tt.fake)
+			root.SetArgs(tt.args)
+			assert.ErrorContains(t, root.Execute(), tt.want)
+		})
 	}
 }
