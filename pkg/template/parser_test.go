@@ -1,11 +1,16 @@
 package template
 
 import (
+	"bytes"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
+	"github.com/rs/zerolog"
+	"github.com/rs/zerolog/log"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func TestLoadTemplate(t *testing.T) {
@@ -56,4 +61,29 @@ providers:
 	_, err = loadTemplate("/non/existent/path")
 	assert.Error(t, err)
 
+}
+
+// TestUnknownFieldsAreLoggedForAuthors checks that a field vt does not know, for
+// example a typo, shows up with "-v debug" only and does not drop the template.
+func TestUnknownFieldsAreLoggedForAuthors(t *testing.T) {
+	dir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "index.yaml"), []byte(`id: vt-a
+info: {name: A, author: a, type: Lab, targets: [t], tags: [t]}
+remedation: [typo]
+providers: {docker-compose: {path: docker-compose.yaml, port: 80}}
+`), 0o600))
+
+	var logs bytes.Buffer
+	old := log.Logger
+	t.Cleanup(func() { log.Logger = old })
+	for level, logged := range map[zerolog.Level]bool{zerolog.DebugLevel: true, zerolog.InfoLevel: false} {
+		logs.Reset()
+		log.Logger = zerolog.New(&logs).Level(level)
+		tmpl, err := loadTemplate(dir)
+		require.NoError(t, err)
+		assert.Equal(t, "vt-a", tmpl.ID)
+		for _, field := range []string{"index.yaml", "line 3: field remedation", "line 4: field port"} {
+			assert.Equal(t, logged, strings.Contains(logs.String(), field), "%s: %s", level, field)
+		}
+	}
 }

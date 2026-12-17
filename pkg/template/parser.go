@@ -2,12 +2,15 @@
 package template
 
 import (
+	"bytes"
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"unicode"
 
+	"github.com/rs/zerolog/log"
 	yaml "gopkg.in/yaml.v3"
 )
 
@@ -51,7 +54,25 @@ func readYAML(dir, name string, out any) error {
 	if line := controlCharacterLine(&document); line > 0 {
 		return fmt.Errorf("line %d holds a control character", line)
 	}
-	return document.Decode(out)
+	if err := document.Decode(out); err != nil {
+		return err
+	}
+	logUnknownFields(filepath.Join(dir, name), data, out)
+	return nil
+}
+
+// logUnknownFields helps a template author to find a misspelled field, for
+// example with "vt inspect --id vt-example -v debug". It is not a warning,
+// because most templates have extra fields that vt does not use.
+func logUnknownFields(path string, data []byte, out any) {
+	if !log.Debug().Enabled() {
+		return
+	}
+	decoder := yaml.NewDecoder(bytes.NewReader(data))
+	decoder.KnownFields(true)
+	if err := decoder.Decode(reflect.New(reflect.TypeOf(out).Elem()).Interface()); err != nil {
+		log.Debug().Err(err).Msgf("%s has fields that vt does not use", path)
+	}
 }
 
 // controlCharacterLine returns the line of the first text in node that holds a

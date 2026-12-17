@@ -37,9 +37,7 @@ type Info struct {
 
 // ProviderConfig contains configuration for a specific provider.
 type ProviderConfig struct {
-	Path  string `yaml:"path"`
-	Image string `yaml:"image,omitempty"`
-	Ports []int  `yaml:"ports,omitempty"`
+	Path string `yaml:"path"`
 }
 
 // Cvss represents Common Vulnerability Scoring System information.
