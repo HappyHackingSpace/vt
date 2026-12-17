@@ -30,7 +30,7 @@ func (c *CLI) newListCommand() *cobra.Command {
 				return err
 			}
 
-			if err := c.app.LoadTemplates(); err != nil {
+			if err := c.app.LoadTemplates(cmd.Context()); err != nil {
 				return err
 			}
 

@@ -2,6 +2,7 @@
 package provider
 
 import (
+	"context"
 	"time"
 
 	tmpl "github.com/happyhackingspace/vt/pkg/template"
@@ -19,9 +20,10 @@ type ListDeployment struct {
 }
 
 // Provider defines the interface for managing vulnerable target environments.
+// Canceling ctx stops the call. A canceled Start also removes what it created.
 type Provider interface {
 	Name() string
-	Start(template *tmpl.Template) error
-	Stop(template *tmpl.Template) error
-	List() ([]ListDeployment, error)
+	Start(ctx context.Context, template *tmpl.Template) error
+	Stop(ctx context.Context, template *tmpl.Template) error
+	List(ctx context.Context) ([]ListDeployment, error)
 }

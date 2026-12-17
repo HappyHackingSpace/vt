@@ -2,23 +2,30 @@
 package dockercompose
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"time"
 
 	"github.com/docker/compose/v2/pkg/api"
+	"github.com/docker/compose/v2/pkg/compose"
 	"github.com/happyhackingspace/vt/pkg/provider"
 	tmpl "github.com/happyhackingspace/vt/pkg/template"
+	"github.com/rs/zerolog/log"
 )
 
 var _ provider.Provider = &DockerCompose{}
 
 // DockerCompose implements the Provider interface using Docker Compose.
-type DockerCompose struct{}
+type DockerCompose struct {
+	templatesPath string
+}
 
-// NewDockerCompose creates a new DockerCompose provider.
-func NewDockerCompose() *DockerCompose {
-	return &DockerCompose{}
+// NewDockerCompose creates a new DockerCompose provider that reads the
+// compose files from the templates repository at templatesPath.
+func NewDockerCompose(templatesPath string) *DockerCompose {
+	return &DockerCompose{templatesPath: templatesPath}
 }
 
 // Name returns the provider name.
@@ -27,13 +34,18 @@ func (d *DockerCompose) Name() string {
 }
 
 // Start launches the vulnerable target environment using Docker Compose.
-func (d *DockerCompose) Start(template *tmpl.Template) error {
+//
+// When it fails or ctx is canceled, Start removes what it created. It keeps a
+// deployment that was there before, and also a volume that was there before,
+// because it can hold data of the user. A container that exits with an error
+// right after the start is an error too, but the deployment stays for its logs.
+func (d *DockerCompose) Start(ctx context.Context, template *tmpl.Template) error {
 	dockerCli, err := createDockerCLI()
 	if err != nil {
 		return err
 	}
 
-	containers, err := deploymentContainers(dockerCli, template.ID)
+	containers, err := deploymentContainers(ctx, dockerCli, template.ID)
 	if err != nil {
 		return err
 	}
@@ -41,12 +53,47 @@ func (d *DockerCompose) Start(template *tmpl.Template) error {
 		return fmt.Errorf("already running: run 'vt stop --id %s' first to reset it", template.ID)
 	}
 
-	project, err := loadComposeProject(*template)
+	project, err := loadComposeProject(ctx, *template, d.templatesPath)
 	if err != nil {
 		return err
 	}
 
-	return runComposeUp(dockerCli, project)
+	volumes, err := compose.NewComposeService(dockerCli).Volumes(ctx, project.Name, api.VolumesOptions{})
+	if err != nil {
+		return err
+	}
+
+	err = runComposeUp(ctx, dockerCli, project)
+	if err != nil && len(containers) == 0 {
+		log.Info().Msgf("start failed, removing what it created for %s", template.ID)
+		// ctx can be canceled already, and the cleanup must still run.
+		// shortcut: when a volume was there before, the new ones stay too; remove
+		// them by name when that leaves volumes behind in practice.
+		downErr := runComposeDown(context.WithoutCancel(ctx), dockerCli, project.Name, len(volumes) == 0)
+		return errors.Join(err, downErr)
+	}
+	if err != nil {
+		return err
+	}
+
+	containers, err = deploymentContainers(ctx, dockerCli, template.ID)
+	if err != nil {
+		return err
+	}
+	return crashError(template.ID, containers)
+}
+
+// crashError returns an error that names the containers that exited with an
+// error code. The containers stay, so that the user can read their logs.
+func crashError(templateID string, containers []api.ContainerSummary) error {
+	var errs []error
+	for _, c := range containers {
+		if c.State == "exited" && c.ExitCode != 0 {
+			errs = append(errs, fmt.Errorf("service %s exited with code %d: read 'docker logs %s', then run 'vt stop --id %s'",
+				c.Service, c.ExitCode, c.Name, templateID))
+		}
+	}
+	return errors.Join(errs...)
 }
 
 // Stop removes the containers, networks and volumes of the deployment.
@@ -56,25 +103,24 @@ func (d *DockerCompose) Start(template *tmpl.Template) error {
 // whose template was deleted or changed, and one whose containers exited.
 // It returns an error when the deployment has no containers, or when vt did not
 // start them.
-func (d *DockerCompose) Stop(template *tmpl.Template) error {
+func (d *DockerCompose) Stop(ctx context.Context, template *tmpl.Template) error {
 	dockerCli, err := createDockerCLI()
 	if err != nil {
 		return err
 	}
 
-	containers, err := deploymentContainers(dockerCli, template.ID)
+	containers, err := deploymentContainers(ctx, dockerCli, template.ID)
 	if err != nil {
 		return err
 	}
 
-	// shortcut: a deployment with a network or volume but no container is
-	// reported as not running and stays; remove it by label when start gets
-	// rollback on failure.
+	// A network or volume without a container is kept: it can belong to a plain
+	// "docker compose down", which leaves the data of the user.
 	if len(containers) == 0 {
 		return fmt.Errorf("deployment not running")
 	}
 
-	return runComposeDown(dockerCli, toProjectName(template.ID))
+	return runComposeDown(ctx, dockerCli, toProjectName(template.ID), true)
 }
 
 // stackStatus summarizes the container states of one deployment: "running"
@@ -101,20 +147,20 @@ func stackStatus(containers []api.ContainerSummary) string {
 // containers exited, so that a broken deployment stays visible and can be
 // stopped. A Compose project without the vt label belongs to someone else and is
 // left out.
-func (d *DockerCompose) List() ([]provider.ListDeployment, error) {
+func (d *DockerCompose) List(ctx context.Context) ([]provider.ListDeployment, error) {
 	dockerCli, err := createDockerCLI()
 	if err != nil {
 		return nil, err
 	}
 
-	stacks, err := listVTProjects(dockerCli)
+	stacks, err := listVTProjects(ctx, dockerCli)
 	if err != nil {
 		return nil, err
 	}
 
 	var deployments []provider.ListDeployment
 	for _, stack := range stacks {
-		containers, err := getProjectContainers(dockerCli, stack.Name)
+		containers, err := getProjectContainers(ctx, dockerCli, stack.Name)
 		if err != nil {
 			return nil, err
 		}

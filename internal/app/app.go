@@ -2,6 +2,7 @@
 package app
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -48,8 +49,8 @@ func NewApp(providers map[string]provider.Provider, config *Config) *App {
 // clones the templates repository first when that path does not exist. Only the
 // commands that need a template call it, so that a broken repository cannot
 // block the others, above all stop.
-func (a *App) LoadTemplates() error {
-	templates, playbooks, err := template.LoadRepo(a.Config.TemplatesPath)
+func (a *App) LoadTemplates(ctx context.Context) error {
+	templates, playbooks, err := template.LoadRepo(ctx, a.Config.TemplatesPath)
 	if err != nil {
 		return fmt.Errorf("failed to load templates: %w", err)
 	}

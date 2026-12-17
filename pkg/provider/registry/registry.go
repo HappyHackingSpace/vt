@@ -6,9 +6,10 @@ import (
 	"github.com/happyhackingspace/vt/pkg/provider/dockercompose"
 )
 
-// NewProviders creates and returns a map of all available providers.
-func NewProviders() map[string]provider.Provider {
-	compose := dockercompose.NewDockerCompose()
+// NewProviders creates and returns a map of all available providers. They read
+// the templates from templatesPath.
+func NewProviders(templatesPath string) map[string]provider.Provider {
+	compose := dockercompose.NewDockerCompose(templatesPath)
 	return map[string]provider.Provider{compose.Name(): compose}
 }
 

@@ -34,7 +34,7 @@ func (c *CLI) newStopCommand() *cobra.Command {
 
 			// Stop needs only the ID: a lab must stay stoppable after its
 			// template is deleted or changed.
-			err = provider.Stop(&tmpl.Template{ID: templateID})
+			err = provider.Stop(cmd.Context(), &tmpl.Template{ID: templateID})
 			if err != nil {
 				return err
 			}

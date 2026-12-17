@@ -2,6 +2,7 @@ package dockercompose
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net"
 	"os"
@@ -16,7 +17,6 @@ import (
 	"github.com/docker/cli/cli/flags"
 	"github.com/docker/compose/v2/pkg/api"
 	"github.com/docker/compose/v2/pkg/compose"
-	"github.com/happyhackingspace/vt/internal/app"
 	tmpl "github.com/happyhackingspace/vt/pkg/template"
 )
 
@@ -35,9 +35,8 @@ func createDockerCLI() (command.Cli, error) {
 	return dockerCli, nil
 }
 
-func loadComposeProject(template tmpl.Template) (*types.Project, error) {
-	cfg := app.DefaultConfig()
-	composePath, workingDir, err := tmpl.GetDockerComposePath(template.ID, cfg.TemplatesPath)
+func loadComposeProject(ctx context.Context, template tmpl.Template, templatesPath string) (*types.Project, error) {
+	composePath, workingDir, err := tmpl.GetDockerComposePath(template.ID, templatesPath)
 	if err != nil {
 		return nil, err
 	}
@@ -57,7 +56,7 @@ func loadComposeProject(template tmpl.Template) (*types.Project, error) {
 	}
 
 	project, err := loader.LoadWithContext(
-		context.Background(),
+		ctx,
 		configDetails,
 		func(options *loader.Options) {
 			options.SkipValidation = false
@@ -104,10 +103,27 @@ func bindLoopback(ports []types.ServicePortConfig) {
 	}
 }
 
-func runComposeUp(dockerCli command.Cli, project *types.Project) error {
-	composeService := compose.NewComposeService(dockerCli)
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
+// stepTimeout limits each step of a start (build, create with pull, start), so
+// that a large image does not use up the time of the next step.
+const stepTimeout = 30 * time.Minute
+
+// settleTime is how long a start waits before it looks for crashed containers.
+const settleTime = time.Second
+
+// runStep runs one step of a start with its own time limit.
+func runStep(ctx context.Context, name string, step func(ctx context.Context) error) error {
+	stepCtx, cancel := context.WithTimeout(ctx, stepTimeout)
 	defer cancel()
+
+	err := step(stepCtx)
+	if err != nil && ctx.Err() == nil && errors.Is(stepCtx.Err(), context.DeadlineExceeded) {
+		return fmt.Errorf("%s took longer than %s: %w", name, stepTimeout, err)
+	}
+	return err
+}
+
+func runComposeUp(ctx context.Context, dockerCli command.Cli, project *types.Project) error {
+	composeService := compose.NewComposeService(dockerCli)
 
 	servicesToBuild := []string{}
 	for name, service := range project.Services {
@@ -125,8 +141,8 @@ func runComposeUp(dockerCli command.Cli, project *types.Project) error {
 			return err
 		}
 
-		err := composeService.Build(ctx, project, api.BuildOptions{
-			Services: servicesToBuild,
+		err := runStep(ctx, "build", func(ctx context.Context) error {
+			return composeService.Build(ctx, project, api.BuildOptions{Services: servicesToBuild})
 		})
 		if err != nil {
 			return err
@@ -135,39 +151,48 @@ func runComposeUp(dockerCli command.Cli, project *types.Project) error {
 
 	// Create pulls only the images that are missing locally, and keeps a stopped
 	// container whose configuration did not change.
-	err := composeService.Create(ctx, project, api.CreateOptions{
-		Services:      project.ServiceNames(),
-		RemoveOrphans: true,
-		Recreate:      api.RecreateDiverged,
-		Inherit:       true,
-		QuietPull:     false,
+	err := runStep(ctx, "create", func(ctx context.Context) error {
+		return composeService.Create(ctx, project, api.CreateOptions{
+			Services:      project.ServiceNames(),
+			RemoveOrphans: true,
+			Recreate:      api.RecreateDiverged,
+			Inherit:       true,
+			QuietPull:     false,
+		})
 	})
 	if err != nil {
 		return err
 	}
 
-	err = composeService.Start(ctx, project.Name, api.StartOptions{
-		Project:  project,
-		Attach:   nil,
-		Services: project.ServiceNames(),
+	err = runStep(ctx, "start", func(ctx context.Context) error {
+		return composeService.Start(ctx, project.Name, api.StartOptions{
+			Project:  project,
+			Attach:   nil,
+			Services: project.ServiceNames(),
+		})
 	})
 	if err != nil {
 		return err
 	}
 
-	return nil
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-time.After(settleTime):
+		return nil
+	}
 }
 
 // runComposeDown removes a project by name. Compose rebuilds the project from
 // the labels of its resources, so the compose file is not needed.
-func runComposeDown(dockerCli command.Cli, projectName string) error {
+func runComposeDown(ctx context.Context, dockerCli command.Cli, projectName string, volumes bool) error {
 	composeService := compose.NewComposeService(dockerCli)
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Minute)
 	defer cancel()
 
 	return composeService.Down(ctx, projectName, api.DownOptions{
 		RemoveOrphans: true,
-		Volumes:       true,
+		Volumes:       volumes,
 	})
 }
 
@@ -187,9 +212,9 @@ func toProjectName(templateID string) string {
 }
 
 // listVTProjects lists the Compose projects whose name starts with vt-.
-func listVTProjects(dockerCli command.Cli) ([]api.Stack, error) {
+func listVTProjects(ctx context.Context, dockerCli command.Cli) ([]api.Stack, error) {
 	composeService := compose.NewComposeService(dockerCli)
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 
 	stacks, err := composeService.List(ctx, api.ListOptions{All: true})
@@ -208,9 +233,9 @@ func listVTProjects(dockerCli command.Cli) ([]api.Stack, error) {
 }
 
 // getProjectContainers returns container details for a given project name.
-func getProjectContainers(dockerCli command.Cli, projectName string) ([]api.ContainerSummary, error) {
+func getProjectContainers(ctx context.Context, dockerCli command.Cli, projectName string) ([]api.ContainerSummary, error) {
 	composeService := compose.NewComposeService(dockerCli)
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 
 	return composeService.Ps(ctx, projectName, api.PsOptions{All: true})
@@ -219,9 +244,9 @@ func getProjectContainers(dockerCli command.Cli, projectName string) ([]api.Cont
 // deploymentContainers returns the containers of the deployment of templateID, or
 // none when it is not deployed. It is an error when the Compose project with
 // that name belongs to someone else: start and stop would remove its containers.
-func deploymentContainers(dockerCli command.Cli, templateID string) ([]api.ContainerSummary, error) {
+func deploymentContainers(ctx context.Context, dockerCli command.Cli, templateID string) ([]api.ContainerSummary, error) {
 	projectName := toProjectName(templateID)
-	containers, err := getProjectContainers(dockerCli, projectName)
+	containers, err := getProjectContainers(ctx, dockerCli, projectName)
 	if err != nil {
 		return nil, err
 	}

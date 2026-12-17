@@ -1,10 +1,12 @@
 package template
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net/url"
 	"os"
+	"time"
 
 	"github.com/go-git/go-git/v5"
 	"github.com/go-git/go-git/v5/config"
@@ -16,13 +18,19 @@ import (
 // upstreamRef records the remote HEAD of the last update.
 const upstreamRef = "refs/vt/upstream"
 
+// syncTimeout ends a download that hangs on a bad network.
+const syncTimeout = 10 * time.Minute
+
 // syncTemplatesRepo updates the clone at repoPath, or clones the templates
 // repository when repoPath is missing or empty. It never deletes files that vt
 // did not create.
-func syncTemplatesRepo(repoPath string) error {
+func syncTemplatesRepo(ctx context.Context, repoPath string) error {
+	ctx, cancel := context.WithTimeout(ctx, syncTimeout)
+	defer cancel()
+
 	repo, err := git.PlainOpen(repoPath)
 	if err == nil {
-		return updateTemplatesRepo(repo, repoPath)
+		return updateTemplatesRepo(ctx, repo, repoPath)
 	}
 
 	entries, err := os.ReadDir(repoPath)
@@ -40,7 +48,7 @@ func syncTemplatesRepo(repoPath string) error {
 	if err := os.RemoveAll(partial); err != nil {
 		return err
 	}
-	_, err = git.PlainClone(partial, false, &git.CloneOptions{
+	_, err = git.PlainCloneContext(ctx, partial, false, &git.CloneOptions{
 		URL:   TemplateRemoteRepository,
 		Depth: 1,
 	})
@@ -60,7 +68,7 @@ func syncTemplatesRepo(repoPath string) error {
 //
 // It does not use Worktree.Pull, which fails with "object not found" when the
 // history of a shallow clone has more than one gap.
-func updateTemplatesRepo(repo *git.Repository, repoPath string) error {
+func updateTemplatesRepo(ctx context.Context, repo *git.Repository, repoPath string) error {
 	worktree, err := repo.Worktree()
 	if err != nil {
 		return err
@@ -83,7 +91,7 @@ func updateTemplatesRepo(repo *git.Repository, repoPath string) error {
 	}
 	log.Info().Msgf("updating %s from %s", repoPath, withoutCredentials(remote.Config().URLs[0]))
 
-	err = remote.Fetch(&git.FetchOptions{
+	err = remote.FetchContext(ctx, &git.FetchOptions{
 		RemoteName: "origin",
 		RefSpecs: []config.RefSpec{
 			"+refs/heads/*:refs/remotes/origin/*",

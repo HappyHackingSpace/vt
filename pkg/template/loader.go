@@ -1,6 +1,7 @@
 package template
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -27,13 +28,13 @@ var errNoPath = errors.New("the path of the templates is unknown: cannot find th
 //
 // An invalid template or playbook is logged as a warning and left out, so that
 // it does not block the others. When two share an ID, the first one found is kept.
-func LoadRepo(repoPath string) (map[string]Template, map[string]Playbook, error) {
+func LoadRepo(ctx context.Context, repoPath string) (map[string]Template, map[string]Playbook, error) {
 	if repoPath == "" {
 		return nil, nil, errNoPath
 	}
 	if _, err := os.Stat(repoPath); os.IsNotExist(err) {
 		log.Info().Msg("Fetching templates for the first time")
-		if err := syncTemplatesRepo(repoPath); err != nil {
+		if err := syncTemplatesRepo(ctx, repoPath); err != nil {
 			return nil, nil, fmt.Errorf("failed to clone templates repository: %w", err)
 		}
 	}
@@ -81,11 +82,11 @@ func LoadRepo(repoPath string) (map[string]Template, map[string]Playbook, error)
 }
 
 // SyncTemplates downloads or updates all templates from the remote repository.
-func SyncTemplates(repoPath string) error {
+func SyncTemplates(ctx context.Context, repoPath string) error {
 	if repoPath == "" {
 		return errNoPath
 	}
-	if err := syncTemplatesRepo(repoPath); err != nil {
+	if err := syncTemplatesRepo(ctx, repoPath); err != nil {
 		return fmt.Errorf("failed to sync templates: %w", err)
 	}
 	return nil
