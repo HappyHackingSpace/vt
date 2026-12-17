@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/happyhackingspace/vt/internal/app"
 	"github.com/happyhackingspace/vt/internal/ui"
@@ -255,18 +256,70 @@ func TestHelp(t *testing.T) {
 func TestStyledHelp(t *testing.T) {
 	const help = "Start labs.\n\n  Note  two spaces\n\nUsage:\n  vt [command]\n\nExamples:\n  vt list   # find\n\n" +
 		"Run a lab:\n  start   Start a lab\n\nFlags:\n  -h, --help   help for vt\n"
-	assert.Equal(t, help, styledHelp(help, ui.Style{}), "a style without color changes nothing")
+	assert.Equal(t, help, styledHelp(help, ui.Style{}, 0), "a style without color changes nothing")
 
 	style := ui.AlwaysColor()
-	styled := styledHelp(help, style)
+	styled := styledHelp(help, style, 0)
 	for _, want := range []string{
 		"\n  Note  two spaces\n",
 		style.Heading("Usage:") + "\n  vt [command]\n",
-		"  " + style.Name("vt list") + style.Faint("   # find"),
+		"  " + style.Name("vt list") + "   " + style.Faint("# find"),
 		style.Heading("Run a lab:") + "\n  " + style.Name("start") + "   Start a lab",
 		"  " + style.Name("-h, --help") + "   help for vt",
 	} {
 		assert.Contains(t, styled, want)
+	}
+}
+
+// TestHelpFitsTheTerminal checks the real help of every command in a window of 80
+// columns: no line is longer, no word is lost, and the text of a flag stays in
+// its own column.
+func TestHelpFitsTheTerminal(t *testing.T) {
+	const width = 80
+	var walk func(cmd *cobra.Command)
+	walk = func(cmd *cobra.Command) {
+		help := cmd.Long + "\n\n" + cmd.UsageString()
+		wrapped := styledHelp(help, ui.Style{}, width)
+		for line := range strings.Lines(wrapped) {
+			assert.LessOrEqual(t, utf8.RuneCountInString(strings.TrimSuffix(line, "\n")), width, "%s: %s", cmd.CommandPath(), line)
+		}
+		assert.Equal(t, strings.Fields(help), strings.Fields(wrapped), cmd.CommandPath())
+		for _, child := range cmd.Commands() {
+			walk(child)
+		}
+	}
+	walk(newRoot(t, &fakeProvider{}))
+
+	assert.Equal(t, "Flags:\n  --tags string   Select templates by\n                  comma-separated tags",
+		styledHelp("Flags:\n  --tags string   Select templates by comma-separated tags", ui.Style{}, 40))
+}
+
+// TestUsageOnError checks that a wrong call shows how to make it right, and that
+// a right call that fails shows only the error.
+func TestUsageOnError(t *testing.T) {
+	for args, want := range map[string]string{
+		"start":              "Usage:\n  vt start [flags]",
+		"stop --id=":         "Usage:\n  vt stop [flags]",
+		"list -v loud":       "Usage:\n  vt list [flags]",
+		"playbook run":       "Usage:\n  vt playbook run [flags]",
+		"no-such-command":    "Run 'vt --help' for usage.\n",
+		"--no-such-flag":     "Run 'vt --help' for usage.\n",
+		"inspect --id vt-b":  "",
+		"start --id vt-b":    "",
+		"logs --id vt-a -n0": "Usage:\n  vt logs [flags]",
+	} {
+		c := newCLI(t, &fakeProvider{})
+		c.rootCmd.SetOut(nil) // as in main: cobra then writes to stderr too
+		c.rootCmd.SetErr(nil)
+		c.rootCmd.SetArgs(strings.Fields(args))
+		stderr := capture(t, &os.Stderr, func() { assert.Error(t, c.Run(t.Context()), args) })
+		if want == "" {
+			assert.NotContains(t, stderr, "Usage:", args)
+			assert.NotContains(t, stderr, "--help", args)
+		} else {
+			assert.Contains(t, stderr, want, args)
+			assert.Equal(t, 1, strings.Count(stderr, want), args)
+		}
 	}
 }
 

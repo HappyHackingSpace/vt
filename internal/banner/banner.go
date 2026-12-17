@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/happyhackingspace/vt/internal/logger"
+	"github.com/happyhackingspace/vt/internal/ui"
 )
 
 // AppVersion is the application version, injected at build time via -ldflags.
@@ -210,10 +211,17 @@ func logo(size int, mode colorMode) []string {
 }
 
 // render returns the logo with the name and version next to it and a random
-// quote below it.
-func render(mode colorMode) string {
+// quote below it. In a terminal of width columns it cuts a version that does not
+// fit, and leaves out the logo when the text next to it has no room. A width of
+// 0 means no limit.
+func render(mode colorMode, width int) string {
+	const textColumn, textWidth = 2 + logoSize + 3, len("https://vulnerabletarget.com")
+	version := AppVersion
+	if room := width - textColumn - len("vt "); width > 0 && len(version) > room {
+		version = version[:max(room, 0)]
+	}
 	text := map[int]string{
-		2: style(mode, bold, "vt") + " " + AppVersion,
+		2: style(mode, bold, "vt") + " " + version,
 		3: style(mode, gray, "Vulnerable Target"),
 		5: style(mode, gray, "Spin up vulnerable targets"),
 		6: style(mode, gray, "from your terminal"),
@@ -221,6 +229,9 @@ func render(mode colorMode) string {
 	}
 
 	var b strings.Builder
+	if width > 0 && width < textColumn+textWidth {
+		return style(mode, bold, "vt") + " " + AppVersion + "\n"
+	}
 	for line, drawn := range logo(logoSize, mode) {
 		b.WriteString("  " + drawn)
 		if text[line] != "" {
@@ -230,7 +241,8 @@ func render(mode colorMode) string {
 	}
 
 	quote := quotesList[rand.IntN(len(quotesList))] // #nosec G404 -- decorative
-	fmt.Fprintf(&b, "\n  %s — %s\n", style(mode, italic, quote.Text), quote.Author)
+	quoted := ui.Wrap(quote.Text+" — "+quote.Author, width, 2)
+	fmt.Fprintf(&b, "\n  %s\n", style(mode, italic, quoted))
 	return b.String()
 }
 
@@ -239,6 +251,6 @@ func render(mode colorMode) string {
 // go-pretty turns on escape sequences only when stdout is a console.
 func Print() {
 	if logger.IsTerminal(os.Stderr) && logger.IsTerminal(os.Stdout) {
-		fmt.Fprintln(os.Stderr, render(detectColorMode(runtime.GOOS, os.Getenv)))
+		fmt.Fprintln(os.Stderr, render(detectColorMode(runtime.GOOS, os.Getenv), ui.Width(os.Stderr)))
 	}
 }

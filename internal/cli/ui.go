@@ -173,7 +173,7 @@ func (c *CLI) act(ctx context.Context, chosen action) (again bool, err error) {
 	case actionUpdate:
 		return true, c.updateTemplates(ctx)
 	case actionPrint:
-		fmt.Println(ui.Details(ui.NewStyle(os.Stdout), chosen.item.fields...))
+		fmt.Println(ui.DetailsWidth(ui.NewStyle(os.Stdout), ui.Width(os.Stdout), chosen.item.fields...))
 	}
 	return false, nil
 }

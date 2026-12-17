@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"os"
 	"regexp"
 	"slices"
 	"strings"
@@ -74,6 +75,8 @@ Documentation: https://github.com/HappyHackingSpace/vt/wiki`,
 			return nil
 		},
 		SilenceErrors: true,
+		// Run prints the usage: cobra would not fit it to the terminal.
+		SilenceUsage: true,
 	}
 
 	defaultHelp := c.rootCmd.HelpFunc()
@@ -86,7 +89,7 @@ Documentation: https://github.com/HappyHackingSpace/vt/wiki`,
 		cmd.SetOut(&help)
 		defaultHelp(cmd, args)
 		cmd.SetOut(out)
-		cmd.Print(styledHelp(help.String(), ui.NewStyle(out)))
+		cmd.Print(styledHelp(help.String(), ui.NewStyle(out), ui.Width(out)))
 	})
 
 	// Setup root flags
@@ -112,7 +115,15 @@ func (c *CLI) addGroup(id, title string, commands ...*cobra.Command) {
 
 // Run executes the CLI and returns any error. Canceling ctx stops the command.
 func (c *CLI) Run(ctx context.Context) error {
-	return c.rootCmd.ExecuteContext(ctx)
+	cmd, err := c.rootCmd.ExecuteContextC(ctx)
+	switch {
+	case err == nil:
+	case cmd == c.rootCmd:
+		fmt.Fprintln(os.Stderr, "Run 'vt --help' for usage.")
+	case !cmd.SilenceUsage:
+		fmt.Fprintln(os.Stderr, styledHelp(cmd.UsageString(), ui.NewStyle(os.Stderr), ui.Width(os.Stderr)))
+	}
+	return err
 }
 
 // providerNames returns the names of the registered providers, sorted.
@@ -139,8 +150,10 @@ func requireID(cmd *cobra.Command, _ []string) error {
 var helpEntry = regexp.MustCompile(`^( +)(\S.*?)( {2,}.*)$`)
 
 // styledHelp adds color to the help text of cobra: section titles are bold, and
-// commands, flags and examples stand out from the text that explains them.
-func styledHelp(help string, style ui.Style) string {
+// commands, flags and examples stand out from the text that explains them. Text
+// that does not fit in width columns continues under its own column. A width of
+// 0 means that the output is not a terminal.
+func styledHelp(help string, style ui.Style, width int) string {
 	lines := strings.Split(help, "\n")
 	section := ""
 	for i, line := range lines {
@@ -151,13 +164,18 @@ func styledHelp(help string, style ui.Style) string {
 		}
 		entry := helpEntry.FindStringSubmatch(line)
 		if section == "" || entry == nil {
+			if !strings.HasPrefix(line, " ") {
+				lines[i] = ui.Wrap(line, width, 0)
+			}
 			continue
 		}
-		text := entry[3]
+		text := strings.TrimLeft(entry[3], " ")
+		gap := entry[3][:len(entry[3])-len(text)]
+		text = ui.Wrap(text, width, len(line)-len(text))
 		if section == "Examples:" {
 			text = style.Faint(text)
 		}
-		lines[i] = entry[1] + style.Name(entry[2]) + text
+		lines[i] = entry[1] + style.Name(entry[2]) + gap + text
 	}
 	return strings.Join(lines, "\n")
 }

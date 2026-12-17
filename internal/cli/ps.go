@@ -48,15 +48,17 @@ On a terminal the list opens as a screen that refreshes by itself, see
 			}
 
 			style := ui.NewStyle(os.Stdout)
-			t := ui.NewTable(os.Stdout, "Template ID", "Status", "Health", "Created", "Provider", "Addresses")
+			// A narrow terminal cuts the end of a row, and nobody can do without
+			// the address.
+			t := ui.NewTable(os.Stdout, "Template ID", "Status", "Health", "Addresses", "Created", "Provider")
 			for _, deployment := range deployments {
 				t.AppendRow(table.Row{
 					deployment.TemplateID,
 					style.Status(deployment.Status),
 					cmp.Or(deployment.Health, "-"),
+					strings.Join(deployment.Addresses, "\n"),
 					age(deployment.CreatedAt, time.Now()),
 					deployment.ProviderName,
-					strings.Join(deployment.Addresses, "\n"),
 				})
 			}
 			t.Render()

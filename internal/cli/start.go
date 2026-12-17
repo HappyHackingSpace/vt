@@ -124,13 +124,14 @@ func (c *CLI) startTemplate(ctx context.Context, prov provider.Provider, id stri
 		log.Warn().Msgf("%s is running, but vt cannot read its address, run 'vt ps'", id)
 		return nil
 	}
-	fmt.Print(started(ui.NewStyle(os.Stdout), id, prov.Name(), deployments[i].Addresses, template.PostInstall))
+	fmt.Print(started(ui.NewStyle(os.Stdout), ui.Width(os.Stdout), id, prov.Name(), deployments[i].Addresses, template.PostInstall))
 	return nil
 }
 
 // started returns what start prints for a lab that runs: where to reach it,
-// the notes of its template and the command that stops it.
-func started(style ui.Style, id, providerName string, addresses, notes []string) string {
+// the notes of its template and the command that stops it. It fits width columns,
+// and a width of 0 means no limit.
+func started(style ui.Style, width int, id, providerName string, addresses, notes []string) string {
 	reach := []string{"the template publishes no port"}
 	if len(addresses) > 0 {
 		reach = nil
@@ -142,7 +143,7 @@ func started(style ui.Style, id, providerName string, addresses, notes []string)
 	}
 	return fmt.Sprintf("\n  %s %s is running\n\n%s\n\n",
 		style.Good("✓"), style.Heading(id),
-		ui.Details(style,
+		ui.DetailsWidth(style, width,
 			[2]string{"Address", strings.Join(reach, "\n")},
 			[2]string{"Provider", providerName},
 			[2]string{"Notes", strings.Join(notes, "\n")},

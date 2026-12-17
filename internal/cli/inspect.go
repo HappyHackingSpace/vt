@@ -29,12 +29,12 @@ func (c *CLI) newInspectCommand() *cobra.Command {
 			}
 
 			if template, err := templ.GetByID(c.app.Templates, templateID); err == nil {
-				fmt.Println(ui.Details(ui.NewStyle(os.Stdout), template.Fields()...))
+				fmt.Println(ui.DetailsWidth(ui.NewStyle(os.Stdout), ui.Width(os.Stdout), template.Fields()...))
 				return nil
 			}
 
 			if pb, err := templ.GetPlaybookByID(c.app.Playbooks, templateID); err == nil {
-				fmt.Println(ui.Details(ui.NewStyle(os.Stdout), pb.Fields()...))
+				fmt.Println(ui.DetailsWidth(ui.NewStyle(os.Stdout), ui.Width(os.Stdout), pb.Fields()...))
 				return nil
 			}
 
