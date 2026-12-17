@@ -1,6 +1,7 @@
 package dockercompose
 
 import (
+	"bytes"
 	"os"
 	"path/filepath"
 	"testing"
@@ -8,75 +9,106 @@ import (
 	"github.com/compose-spec/compose-go/v2/types"
 	"github.com/docker/compose/v2/pkg/api"
 	tmpl "github.com/happyhackingspace/vt/pkg/template"
+	"github.com/rs/zerolog"
+	"github.com/rs/zerolog/log"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
 func TestBindLoopback(t *testing.T) {
-	ports := []types.ServicePortConfig{
-		{Target: 80},                                        // "80"
-		{Target: 9000, Published: "9099"},                   // "9099:9000"
-		{Target: 80, Published: "8080", HostIP: "0.0.0.0"},  // explicit opt-out
-		{Target: 80, Published: "8081", HostIP: "10.0.0.5"}, // explicit address
+	for hostIP, want := range map[string]string{
+		"":          "127.0.0.1",
+		"0.0.0.0":   "127.0.0.1",
+		"10.0.0.5":  "127.0.0.1",
+		"::":        "127.0.0.1",
+		"127.0.0.1": "127.0.0.1",
+		"127.0.0.2": "127.0.0.2",
+		"::1":       "::1",
+	} {
+		ports := bindLoopback([]types.ServicePortConfig{{Target: 80, Published: "8080", HostIP: hostIP}})
+		require.Len(t, ports, 1)
+		assert.Equal(t, want, ports[0].HostIP, "%q", hostIP)
 	}
-
-	bindLoopback(ports)
-
-	assert.Equal(t, "127.0.0.1", ports[0].HostIP)
-	assert.Equal(t, "127.0.0.1", ports[1].HostIP)
-	assert.Equal(t, "0.0.0.0", ports[2].HostIP)
-	assert.Equal(t, "10.0.0.5", ports[3].HostIP)
 }
 
-// TestLoadComposeProjectBindsLoopback checks the safety rule on the path that
-// start uses: after a template is loaded, every published port has a host IP,
-// and a port without one is bound to 127.0.0.1.
-func TestLoadComposeProjectBindsLoopback(t *testing.T) {
+// loadFixture writes a template with the given compose file and loads it on the
+// path that start uses. It returns the project and the logged warnings.
+func loadFixture(t *testing.T, compose string) (*types.Project, string) {
+	t.Helper()
 	const id = "vt-fixture"
 	repo := t.TempDir()
 	dir := filepath.Join(repo, "labs", id)
 	require.NoError(t, os.MkdirAll(dir, 0o750))
-	require.NoError(t, os.WriteFile(filepath.Join(dir, "index.yaml"), []byte(`id: `+id+`
-info:
-  name: Fixture
-  author: testauthor
-  description: Test description
-  type: Lab
-  targets:
-    - test
-  tags:
-    - test
-providers:
-  docker-compose:
-    path: "docker-compose.yaml"
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "index.yaml"), []byte(`id: vt-fixture
+info: {name: Fixture, author: a, type: Lab, targets: [t], tags: [t]}
+providers: {docker-compose: {path: docker-compose.yaml}}
 `), 0o600))
-	require.NoError(t, os.WriteFile(filepath.Join(dir, "docker-compose.yaml"), []byte(`services:
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "docker-compose.yaml"), []byte(compose), 0o600))
+	require.NoError(t, os.Symlink("/", filepath.Join(dir, "link")))
+
+	var logs bytes.Buffer
+	old := log.Logger
+	log.Logger = zerolog.New(&logs)
+	t.Cleanup(func() { log.Logger = old })
+
+	project, err := loadComposeProject(t.Context(), tmpl.Template{ID: id}, repo)
+	require.NoError(t, err)
+	return project, logs.String()
+}
+
+// TestLoadComposeProjectBindsLoopback checks the safety rule on the path that
+// start uses: no published port of a template is reachable from the network.
+func TestLoadComposeProjectBindsLoopback(t *testing.T) {
+	project, logs := loadFixture(t, `services:
   web:
     image: busybox
     ports:
       - "80"
       - "9099:9000"
+      - "0.0.0.0:9443:443"
+      - "[::]:9443:443"
   db:
     image: busybox
     ports:
       - "10.0.0.5:8081:80"
-`), 0o600))
+`)
 
-	project, err := loadComposeProject(t.Context(), tmpl.Template{ID: id}, repo)
-	require.NoError(t, err)
-
-	assert.Equal(t, id, project.Name)
-	ports := 0
+	assert.Equal(t, "vt-fixture", project.Name)
 	for name, service := range project.Services {
-		assert.Equal(t, id, service.Labels["vt.template-id"], name)
+		assert.Equal(t, "vt-fixture", service.Labels["vt.template-id"], name)
 		for _, port := range service.Ports {
-			ports++
-			assert.NotEmpty(t, port.HostIP, "%s port %d", name, port.Target)
+			assert.Equal(t, "127.0.0.1", port.HostIP, "%s port %d", name, port.Target)
 		}
 	}
-	assert.Equal(t, 3, ports)
-	assert.Equal(t, "127.0.0.1", project.Services["web"].Ports[0].HostIP)
-	assert.Equal(t, "10.0.0.5", project.Services["db"].Ports[0].HostIP)
+	assert.Len(t, project.Services["web"].Ports, 3, "the IPv4 and IPv6 entry of one port become one")
+	assert.Len(t, project.Services["db"].Ports, 1)
+	assert.Empty(t, logs)
+}
+
+// TestLoadComposeProjectWarnsAboutHostAccess checks that the user learns when a
+// lab can reach the host, and that a lab which stays in its container is quiet.
+func TestLoadComposeProjectWarnsAboutHostAccess(t *testing.T) {
+	for config, want := range map[string]string{
+		"privileged: true":     "privileged",
+		"network_mode: host":   "host network",
+		"pid: host":            "processes of the host",
+		"use_api_socket: true": "control Docker",
+		`volumes: ["/var/run/docker.sock:/var/run/docker.sock:ro"]`: "control Docker",
+		`volumes: ["/:/host"]`:    "mounts / from the host",
+		`volumes: ["../:/up"]`:    "/labs from the host",
+		`volumes: ["./link:/l"]`:  "/link from the host",
+		`volumes: ["./data:/d"]`:  "",
+		`volumes: [".:/d"]`:       "",
+		`volumes: ["/anonymous"]`: "",
+	} {
+		_, logs := loadFixture(t, "services:\n  web:\n    image: busybox\n    "+config+"\n")
+		if want == "" {
+			assert.Empty(t, logs, config)
+			continue
+		}
+		assert.Contains(t, logs, want, config)
+		assert.Contains(t, logs, "web", config)
+	}
 }
 
 func TestStackStatus(t *testing.T) {
