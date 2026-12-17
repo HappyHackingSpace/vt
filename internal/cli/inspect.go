@@ -11,6 +11,7 @@ import (
 func (c *CLI) newInspectCommand() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "inspect",
+		Args:  cobra.NoArgs,
 		Short: "inspect operations",
 		Run: func(cmd *cobra.Command, _ []string) {
 			templateID, err := cmd.Flags().GetString("id")

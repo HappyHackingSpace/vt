@@ -13,6 +13,7 @@ import (
 func (c *CLI) newStartCommand() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "start",
+		Args:  cobra.NoArgs,
 		Short: "Runs selected template on chosen provider",
 		Run: func(cmd *cobra.Command, _ []string) {
 			providerName, err := cmd.Flags().GetString("provider")
