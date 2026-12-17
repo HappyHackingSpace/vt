@@ -90,6 +90,9 @@ vt start --id vt-dvwa
 # 3. Access the target at http://localhost:80
 ```
 
+> [!NOTE]
+> `vt` publishes lab ports on `127.0.0.1` only, so a vulnerable lab is not reachable from your network. A port that a template binds to an explicit host IP keeps that IP. This default is in releases after `v0.0.11`. If Docker runs in a VM or on a remote host, reach the lab from that machine or through a tunnel.
+
 ---
 
 ## Usage
@@ -114,7 +117,7 @@ vt start --id vt-dvwa
 |---------|-------------|
 | `vt start --id <template-id>` | Start a vulnerable environment |
 | `vt stop --id <template-id>` | Stop an environment |
-| `vt ps` | List all running environments |
+| `vt ps` | List all environments with their status (`running`, `degraded`, `exited`) |
 | `vt inspect --id <template-id>` | Show full details for a template |
 
 **Playbooks**
@@ -248,13 +251,13 @@ Playbooks are defined as YAML files in the `playbooks/` directory of the templat
 ### Global Side Effects
 
 - Network + disk: if `$HOME/vt-templates` is missing, it is shallow-cloned from `https://github.com/HappyHackingSpace/vt-templates`; `vt template --update` force-pulls it, and `pkg/template/downloader.go` calls `os.RemoveAll(repoPath)` when the path exists but is not a git repo.
-- Local Docker daemon: `start` builds/pulls/creates/starts compose stacks; `stop` runs compose down with `Volumes: true` (volumes are deleted).
+- Local Docker daemon: `start` builds/pulls/creates/starts compose stacks and binds published ports without a host IP to `127.0.0.1`; `stop` finds the stack by project name, without loading the template, and runs compose down with `Volumes: true` (volumes are deleted, also for a stack whose containers exited).
 - Process-global state: the zerolog global logger is replaced at startup and on every command (`PersistentPreRun`); `log.Fatal` exits the process.
 - stdout: banner, go-pretty tables, post-install instructions.
 
 ### System Verification
 
-- Run: `make test` (`go test -v -race -coverprofile=coverage.out -covermode=atomic ./...`). Only `pkg/template` has `_test.go` files today.
+- Run: `make test` (`go test -v -race -coverprofile=coverage.out -covermode=atomic ./...`). `pkg/template` and `pkg/provider/dockercompose` have `_test.go` files. Tests that need a Docker daemon are behind a build tag: `go test -tags docker ./pkg/provider/dockercompose/`.
 
 ---
 
