@@ -169,6 +169,8 @@ func TestCommandsReturnErrors(t *testing.T) {
 		"playbook stop":       {fakeProvider{stopErr: down}, []string{"playbook", "stop", "--id", "vt-pb-1"}, "failed templates: vt-a, vt-missing"},
 		"list and update":     {fakeProvider{}, []string{"template", "--list", "--update"}, "none of the others can be"},
 		"filter without list": {fakeProvider{}, []string{"template", "--filter", "x"}, "--filter can only be used with --list"},
+		"empty filter":        {fakeProvider{}, []string{"template", "--filter="}, "--filter can only be used with --list"},
+		"filter and schema":   {fakeProvider{}, []string{"template", "--schema", "--filter", "x"}, "--filter can only be used with --list"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			root := newRoot(t, &tt.fake)
@@ -220,7 +222,7 @@ func TestBannerOnlyInRootHelp(t *testing.T) {
 
 	for args, want := range map[string]int{
 		"": 1, "--help": 1, "help": 1,
-		"ps": 0, "list": 0, "start --help": 0, "playbook": 0, "--version": 0,
+		"ps": 0, "list": 0, "start --help": 0, "playbook": 0, "template": 0, "--version": 0,
 		"start": 0, // fails: no --id
 	} {
 		count := 0
@@ -307,6 +309,9 @@ func TestUsageOnError(t *testing.T) {
 		"inspect --id vt-b":  "",
 		"start --id vt-b":    "",
 		"logs --id vt-a -n0": "Usage:\n  vt logs [flags]",
+
+		"template --list --update": "Usage:\n  vt template [flags]",
+		"template --filter vt-a":   "Usage:\n  vt template [flags]",
 	} {
 		c := newCLI(t, &fakeProvider{})
 		c.rootCmd.SetOut(nil) // as in main: cobra then writes to stderr too
