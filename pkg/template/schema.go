@@ -31,5 +31,12 @@ func Schema() ([]byte, error) {
 			path.Pattern = providerPathPattern
 		}
 	}
+	// The templates write the score as 9.8 and as "9.8", and the loader reads both.
+	if cvss, ok := schema.Definitions["Cvss"]; ok {
+		if score, ok := cvss.Properties.Get("score"); ok {
+			score.Type = ""
+			score.AnyOf = []*jsonschema.Schema{{Type: "string"}, {Type: "number"}}
+		}
+	}
 	return json.MarshalIndent(schema, "", "  ")
 }
