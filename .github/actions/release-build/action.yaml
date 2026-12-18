@@ -27,22 +27,26 @@ runs:
   steps:
     - name: Build and upload binaries
       shell: bash
+      # The inputs reach the script as variables, so that the shell never
+      # runs their text as code.
       env:
         GITHUB_TOKEN: ${{ inputs.github-token }}
+        TAG: ${{ inputs.tag }}
+        TARGET_OS: ${{ inputs.goos }}
+        OS_LABEL: ${{ inputs.os-label }}
+        ARCHES: ${{ inputs.arches }}
+        CGO: ${{ inputs.cgo }}
       run: |
         set -euo pipefail
-        TAG="${{ inputs.tag }}"
         VERSION=${TAG#v}
-        GOOS="${{ inputs.goos }}"
-        OS_LABEL="${{ inputs.os-label }}"
 
         BIN=vt
-        if [ "$GOOS" = "windows" ]; then
+        if [ "$TARGET_OS" = "windows" ]; then
           BIN=vt.exe
         fi
 
-        for ARCH in ${{ inputs.arches }}; do
-          GOOS="$GOOS" GOARCH="$ARCH" CGO_ENABLED="${{ inputs.cgo }}" go build \
+        for ARCH in $ARCHES; do
+          GOOS="$TARGET_OS" GOARCH="$ARCH" CGO_ENABLED="$CGO" go build \
             -ldflags="-s -w -X 'github.com/happyhackingspace/vt/internal/banner.AppVersion=${TAG}'" \
             -o "$BIN" ./cmd/vt/main.go
           zip "vt_${VERSION}_${OS_LABEL}_${ARCH}.zip" "$BIN"
