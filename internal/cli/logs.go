@@ -17,15 +17,16 @@ const logLineCount = 200
 // newLogsCommand creates the logs command.
 func (c *CLI) newLogsCommand() *cobra.Command {
 	cmd := &cobra.Command{
-		Use:   "logs",
-		Args:  cobra.NoArgs,
+		Use:   "logs [ID]",
+		Args:  cobra.MaximumNArgs(1),
 		Short: "Show the last log lines of a deployment",
 		Long: `Show the last log lines of a deployment, also of one that exited.
 
 Each line starts with the name of its container.
 
-Without --id, logs lists the deployments.`,
-		Example: `  vt logs --id vt-juice-shop
+Without an ID, logs lists the deployments.`,
+		Example: `  vt logs vt-juice-shop
+  vt logs --id vt-juice-shop               # the same
   vt logs --id vt-juice-shop --lines 20
   vt logs                                  # list the deployments`,
 		PreRunE: func(cmd *cobra.Command, args []string) error {
@@ -81,6 +82,7 @@ Without --id, logs lists the deployments.`,
 	cmd.Flags().IntP("lines", "n", logLineCount, "Number of lines to show for each container")
 	cmd.Flags().StringP("provider", "p", tmpl.DockerComposeProvider, "Specify the provider of the deployment")
 	completeFlag(cmd, "id", c.completeDeployedID)
+	completeIDArg(cmd, c.completeDeployedID)
 	completeFlag(cmd, "provider", c.completeProvider)
 
 	return cmd

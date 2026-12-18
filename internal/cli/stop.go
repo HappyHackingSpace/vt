@@ -14,11 +14,12 @@ import (
 // newStopCommand creates the stop command.
 func (c *CLI) newStopCommand() *cobra.Command {
 	cmd := &cobra.Command{
-		Use:     "stop",
-		Args:    cobra.NoArgs,
+		Use:     "stop [ID]",
+		Args:    cobra.MaximumNArgs(1),
 		PreRunE: requireTarget,
 		Short:   "Stop vulnerable environments and delete their data",
-		Example: `  vt stop --id vt-juice-shop
+		Example: `  vt stop vt-juice-shop
+  vt stop --id vt-juice-shop      # the same
   vt stop --tags sqli --dry-run   # lists what it would stop and stops nothing
   vt stop --tags sqli --yes`,
 		RunE: func(cmd *cobra.Command, _ []string) error {
@@ -73,6 +74,7 @@ func (c *CLI) newStopCommand() *cobra.Command {
 
 	addTargetFlags(cmd)
 	completeFlag(cmd, "id", c.completeDeployedID)
+	completeIDArg(cmd, c.completeDeployedID)
 	completeFlag(cmd, "tags", c.completeTags)
 	completeFlag(cmd, "provider", c.completeProvider)
 

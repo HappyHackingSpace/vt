@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -21,15 +22,19 @@ import (
 )
 
 // TestCommandsRejectPositionalArgs checks that no command silently ignores a
-// positional argument: "vt list xss" must fail, not list every template.
+// positional argument: "vt list xss" must fail, not list every template. Only
+// the commands of one lab take an argument, its ID, and no command takes two.
 func TestCommandsRejectPositionalArgs(t *testing.T) {
 	root := New(app.NewApp(nil, app.DefaultConfig())).rootCmd
+	takeID := []string{"vt start", "vt stop", "vt inspect", "vt logs"}
 
 	var walk func(cmd *cobra.Command)
 	walk = func(cmd *cobra.Command) {
 		for _, sub := range cmd.Commands() {
 			require.NotNil(t, sub.Args, sub.CommandPath())
-			assert.Error(t, sub.Args(sub, []string{"extra"}), sub.CommandPath())
+			assert.Error(t, sub.Args(sub, []string{"extra", "more"}), sub.CommandPath())
+			assert.Equal(t, slices.Contains(takeID, sub.CommandPath()),
+				sub.Args(sub, []string{"extra"}) == nil, sub.CommandPath())
 			walk(sub)
 		}
 	}
@@ -300,15 +305,18 @@ func TestHelpFitsTheTerminal(t *testing.T) {
 // a right call that fails shows only the error.
 func TestUsageOnError(t *testing.T) {
 	for args, want := range map[string]string{
-		"start":              "Usage:\n  vt start [flags]",
-		"stop --id=":         "Usage:\n  vt stop [flags]",
-		"list -v loud":       "Usage:\n  vt list [flags]",
-		"playbook run":       "Usage:\n  vt playbook run [flags]",
-		"no-such-command":    "Run 'vt --help' for usage.\n",
-		"--no-such-flag":     "Run 'vt --help' for usage.\n",
-		"inspect --id vt-b":  "",
-		"start --id vt-b":    "",
-		"logs --id vt-a -n0": "Usage:\n  vt logs [flags]",
+		"start":               "Usage:\n  vt start [ID] [flags]",
+		"stop --id=":          "Usage:\n  vt stop [ID] [flags]",
+		"stop vt-a --id vt-a": "Usage:\n  vt stop [ID] [flags]",
+		"inspect vt-a vt-b":   "Usage:\n  vt inspect [ID] [flags]",
+		"start vt-b":          "",
+		"list -v loud":        "Usage:\n  vt list [flags]",
+		"playbook run":        "Usage:\n  vt playbook run [flags]",
+		"no-such-command":     "Run 'vt --help' for usage.\n",
+		"--no-such-flag":      "Run 'vt --help' for usage.\n",
+		"inspect --id vt-b":   "",
+		"start --id vt-b":     "",
+		"logs --id vt-a -n0":  "Usage:\n  vt logs [ID] [flags]",
 
 		"template --list --update": "Usage:\n  vt template [flags]",
 		"template --filter vt-a":   "Usage:\n  vt template [flags]",

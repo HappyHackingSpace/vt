@@ -17,7 +17,8 @@ import (
 )
 
 // addTargetFlags adds the flags that select the templates of start and stop:
-// either --id or --tags. Pair it with requireTarget.
+// either --id or --tags. Pair it with requireTarget, which also takes the ID
+// as the argument of the command.
 func addTargetFlags(cmd *cobra.Command) {
 	cmd.Flags().String("id", "",
 		"Specify a template ID for targeted vulnerable environment")
@@ -34,6 +35,9 @@ func addTargetFlags(cmd *cobra.Command) {
 // requireID, it does not accept an empty value.
 func requireTarget(cmd *cobra.Command, args []string) error {
 	cmd.SilenceUsage = false
+	if err := idArg(cmd, args); err != nil {
+		return err
+	}
 	if err := cmd.ValidateFlagGroups(); err != nil {
 		return err
 	}

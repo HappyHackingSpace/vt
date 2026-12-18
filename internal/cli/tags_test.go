@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/happyhackingspace/vt/pkg/provider"
@@ -173,13 +174,64 @@ func TestTargetFlags(t *testing.T) {
 			`--tags "" contains no tag`:  {"--tags", ""},
 			`--tags "," contains no tag`: {"--tags", ",", "--yes"},
 			"--id is empty":              {"--id", " "},
+			"--id is empty ":             {" "},
+			"the ID is given twice":      {"vt-a", "--id", "vt-a"},
+			"none of the others can be ": {"vt-a", "--tags", "web"},
+			"accepts at most 1 arg(s)":   {"vt-a", "vt-b"},
 		} {
 			fake := &fakeProvider{deployments: deployed("running", "vt-a")}
 			root := newTaggedRoot(t, fake)
 			root.SetArgs(append([]string{command}, args...))
-			assert.ErrorContains(t, root.Execute(), want, "%s %v", command, args)
+			assert.ErrorContains(t, root.Execute(), strings.TrimSpace(want), "%s %v", command, args)
 			assert.Empty(t, append(fake.started, fake.stopped...))
 		}
+	}
+}
+
+// TestIDAsArgument checks that the commands of one lab take its ID as their
+// argument: "vt start vt-a" does what "vt start --id vt-a" does.
+func TestIDAsArgument(t *testing.T) {
+	for _, flag := range [][]string{{"vt-a"}, {"--id", "vt-a"}} {
+		fake := &fakeProvider{deployments: deployed("running", "vt-a")}
+		for _, command := range []string{"start", "stop", "inspect"} {
+			root := newTaggedRoot(t, fake)
+			root.SetArgs(append([]string{command}, flag...))
+			out := captureStdout(t, func() { assert.NoError(t, root.Execute(), "%s %v", command, flag) })
+			if command != "stop" { // stop prints nothing on stdout
+				assert.Contains(t, out, "vt-a", "%s %v", command, flag)
+			}
+		}
+		assert.Equal(t, []string{"vt-a"}, fake.started, flag)
+		assert.Equal(t, []string{"vt-a"}, fake.stopped, flag)
+	}
+
+	root := newTaggedRoot(t, &fakeProvider{})
+	for want, args := range map[string][]string{
+		"--id is empty":            {"logs", " "},
+		"the ID is given twice":    {"inspect", "vt-a", "--id", "vt-a"},
+		"accepts at most 1 arg(s)": {"logs", "vt-a", "vt-b"},
+	} {
+		root.SetArgs(args)
+		assert.ErrorContains(t, root.Execute(), want, "%v", args)
+	}
+}
+
+// TestIDArgumentCompletes checks that the Tab key offers IDs for the argument
+// and offers nothing after an ID.
+func TestIDArgumentCompletes(t *testing.T) {
+	for args, want := range map[string]string{
+		"start vt-":           "vt-a\nvt-b\nvt-c\n",
+		"inspect vt-":         "vt-a\nvt-b\nvt-c\n",
+		"start vt-a vt-":      "",
+		"start --id vt-a vt-": "",
+	} {
+		root := newTaggedRoot(t, &fakeProvider{})
+		var out bytes.Buffer
+		root.SetOut(&out)
+		root.SetArgs(append([]string{cobra.ShellCompNoDescRequestCmd}, strings.Fields(args)...))
+		require.NoError(t, root.Execute(), args)
+		ids, _, _ := strings.Cut(out.String(), ":")
+		assert.Equal(t, want, ids, args)
 	}
 }
 
