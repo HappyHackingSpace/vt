@@ -1,6 +1,7 @@
 package template
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"io/fs"
@@ -18,6 +19,8 @@ import (
 	"github.com/go-git/go-git/v5/plumbing"
 	"github.com/go-git/go-git/v5/plumbing/format/index"
 	"github.com/go-git/go-git/v5/plumbing/object"
+	"github.com/rs/zerolog"
+	"github.com/rs/zerolog/log"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -156,6 +159,10 @@ func TestWithoutCredentials(t *testing.T) {
 	const address = "https://example.com/a/b"
 	withUser := &url.URL{Scheme: "https", Host: "example.com", Path: "/a/b", User: url.UserPassword("user", "value")}
 	assert.Equal(t, address, withoutCredentials(withUser.String()))
+
+	// The text of an error, and a token that net/url cannot parse.
+	assert.Equal(t, `Get "https://example.com/x": refused`, withoutCredentials(`Get "https://value@example.com/x": refused`))
+	assert.Equal(t, address, withoutCredentials("https://us%er:va@lue@example.com/a/b"))
 
 	for _, unchanged := range []string{address, "git@example.com:a/b.git", "/srv/templates"} {
 		assert.Equal(t, unchanged, withoutCredentials(unchanged))
@@ -614,4 +621,118 @@ func TestSyncTemplatesUndoesFailedUpdate(t *testing.T) {
 	require.NoError(t, os.Chmod(locked, 0o700)) // #nosec G302 -- a directory
 	require.NoError(t, SyncTemplates(t.Context(), clone))
 	assert.Equal(t, after, filesIn(t, clone))
+}
+
+// captureLog returns what run logs.
+func captureLog(t *testing.T, run func()) string {
+	t.Helper()
+	var out bytes.Buffer
+	original := log.Logger
+	t.Cleanup(func() { log.Logger = original })
+	log.Logger = zerolog.New(&out)
+	run()
+	log.Logger = original
+	return out.String()
+}
+
+func TestSyncTemplatesWithoutNetwork(t *testing.T) {
+	_, clone := cloneOf(t, labFiles("vt-a", "A"))
+	// The addresses are built from parts, so that a secret scanner does not read them as real.
+	const token = "FAKETOKEN"
+	for _, origin := range []string{noNetwork, "http://" + token + "@127.0.0.1:1/x", "http://user:" + token + "@127.0.0.1:1/x"} {
+		setOrigin(t, clone, origin)
+		var err error
+		logged := captureLog(t, func() { err = SyncTemplates(t.Context(), clone) })
+		assert.ErrorContains(t, err, "cannot download from "+noNetwork)
+		assert.ErrorContains(t, err, "did not change")
+		assert.NotContains(t, err.Error()+logged, token)
+		assert.Equal(t, labFiles("vt-a", "A"), filesIn(t, clone))
+	}
+}
+
+// TestSyncTemplatesExplainsDamage checks that damaged git data stops the update
+// with advice, and that the templates stay.
+func TestSyncTemplatesExplainsDamage(t *testing.T) {
+	write := func(content string, parts ...string) func(t *testing.T, clone string) {
+		return func(t *testing.T, clone string) {
+			t.Helper()
+			require.NoError(t, os.WriteFile(filepath.Join(clone, ".git", filepath.Join(parts...)), []byte(content), 0o600))
+		}
+	}
+	for name, tt := range map[string]struct {
+		damage func(t *testing.T, clone string)
+		want   string
+	}{
+		"HEAD":   {write("", "HEAD"), "is damaged"},
+		"config": {write("[broken", "config"), "is damaged"},
+		"index":  {write("garbage", "index"), "is damaged"},
+		"objects": {func(t *testing.T, clone string) {
+			t.Helper()
+			require.NoError(t, os.RemoveAll(filepath.Join(clone, ".git", "objects")))
+		}, "is damaged"},
+		"packs": {func(t *testing.T, clone string) {
+			t.Helper()
+			packs, err := filepath.Glob(filepath.Join(clone, ".git", "objects", "pack", "*.pack"))
+			require.NoError(t, err)
+			require.NotEmpty(t, packs)
+			for _, pack := range packs {
+				require.NoError(t, os.Chmod(pack, 0o600))
+				require.NoError(t, os.Truncate(pack, 1))
+			}
+		}, "is damaged"},
+		"no origin": {func(t *testing.T, clone string) {
+			t.Helper()
+			repo, err := git.PlainOpen(clone)
+			require.NoError(t, err)
+			require.NoError(t, repo.DeleteRemote("origin"))
+		}, "no git remote with the name origin"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			upstream, clone := cloneOf(t, labFiles("vt-a", "A"))
+			publish(t, upstream, labFiles("vt-a", "Changed"))
+			tt.damage(t, clone)
+			err := SyncTemplates(t.Context(), clone)
+			assert.ErrorContains(t, err, tt.want)
+			assert.ErrorContains(t, err, "away")
+			assert.ErrorContains(t, err, "run the command again")
+			assert.Equal(t, labFiles("vt-a", "A"), filesIn(t, clone))
+		})
+	}
+}
+
+// rewriteHistory replaces the history of the repository at dir with one commit.
+func rewriteHistory(t *testing.T, dir string, files map[string]string) plumbing.Hash {
+	t.Helper()
+	require.NoError(t, os.RemoveAll(filepath.Join(dir, ".git")))
+	return publish(t, dir, files)
+}
+
+// TestSyncTemplatesFollowsRewrittenHistory checks that a force push to the origin
+// does not look like a local commit.
+func TestSyncTemplatesFollowsRewrittenHistory(t *testing.T) {
+	upstream, clone := cloneOf(t, labFiles("vt-a", "A"))
+
+	// The update that fetches the new history stops, and the next one still knows.
+	want := rewriteHistory(t, upstream, merge(labFiles("vt-a", "Changed"), map[string]string{"labs/vt-a/my.env": "theirs"}))
+	writeFile(t, clone, "labs/vt-a/my.env", "mine")
+	require.ErrorContains(t, SyncTemplates(t.Context(), clone), "my.env")
+	require.NoError(t, os.Remove(filepath.Join(clone, "labs", "vt-a", "my.env")))
+
+	require.NoError(t, SyncTemplates(t.Context(), clone))
+	assert.Equal(t, want, headOf(t, clone))
+
+	local := commitFile(t, clone, "mine", "1")
+	rewriteHistory(t, upstream, labFiles("vt-a", "Again"))
+	assert.ErrorContains(t, SyncTemplates(t.Context(), clone), "local commits")
+	assert.Equal(t, local, headOf(t, clone))
+}
+
+func TestSyncTemplatesSaysWhatChanged(t *testing.T) {
+	upstream, clone := cloneOf(t, labFiles("vt-a", "A"))
+	before := headOf(t, clone)
+	after := publish(t, upstream, labFiles("vt-a", "Changed"))
+	update := func() { require.NoError(t, SyncTemplates(t.Context(), clone)) }
+
+	assert.Contains(t, captureLog(t, update), "from "+before.String()[:7]+" to "+after.String()[:7])
+	assert.Contains(t, captureLog(t, update), "already up to date ("+after.String()[:7])
 }

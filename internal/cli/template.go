@@ -83,9 +83,5 @@ func (c *CLI) updateTemplates(ctx context.Context) error {
 	if err := tmpl.SyncTemplates(ctx, c.app.Config.TemplatesPath); err != nil {
 		return err
 	}
-	if err := c.app.LoadTemplates(ctx); err != nil {
-		return err
-	}
-	log.Info().Msg("Templates updated successfully")
-	return nil
+	return c.app.LoadTemplates(ctx)
 }
