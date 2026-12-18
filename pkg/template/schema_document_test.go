@@ -106,6 +106,7 @@ func TestSchemaAndLoaderAgree(t *testing.T) {
 		"unknown field":            {valid + "technical: text\n", true},
 		"unknown provider name":    {with("docker-compose:", "podman:"), true},
 		"score as text":            {with("  tags: [g]\n", "  tags: [g]\n  cvss: {score: \"9.1\"}\n"), true},
+		"score as a number":        {with("  tags: [g]\n", "  tags: [g]\n  cvss: {score: 9.1}\n"), true},
 		"a full finding": {valid + "vulnerabilities:\n" +
 			"  - {id: f1, name: SQL injection, cwe: CWE-89, method: POST, endpoint: /login," +
 			" param: username, location: body, auth_required: false, vulnerable: true}\n", true},
@@ -167,7 +168,6 @@ func TestSchemaAndLoaderDiffer(t *testing.T) {
 		require.Contains(t, valid, old)
 		return strings.Replace(valid, old, replacement, 1)
 	}
-	cvss := func(value string) string { return with("  tags: [g]\n", "  tags: [g]\n  cvss: {score: "+value+"}\n") }
 	schema := compileSchema(t)
 
 	for name, test := range map[string]struct {
@@ -178,7 +178,6 @@ func TestSchemaAndLoaderDiffer(t *testing.T) {
 		dirName    string
 	}{
 		// The schema rejects, vt loads.
-		"score as a number":          {content: cvss("9.1"), rejectedAt: "/info/cvss/score"},
 		"name as a number":           {content: with("name: n", "name: 1"), rejectedAt: "/info/name"},
 		"remediation as numbers":     {content: valid + "remediation: [1]\n", rejectedAt: "/remediation/0"},
 		"one finding, no list":       {content: valid + "vulnerabilities: {id: f1, name: n, auth_required: false}\n", rejectedAt: "/vulnerabilities"},
