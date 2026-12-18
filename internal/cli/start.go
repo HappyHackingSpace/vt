@@ -137,9 +137,7 @@ func started(style ui.Style, width int, id, providerName string, addresses, note
 		reach = nil
 	}
 	for _, address := range addresses {
-		// "127.0.0.1:32768 -> 80/tcp (web)": the part to copy stands out.
-		host, rest, _ := strings.Cut(address, " ")
-		reach = append(reach, style.Name(host)+" "+style.Faint(rest))
+		reach = append(reach, style.Address(address))
 	}
 	return fmt.Sprintf("\n  %s %s is running\n\n%s\n\n",
 		style.Good("✓"), style.Heading(id),

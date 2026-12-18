@@ -2,6 +2,7 @@ package cli
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -10,7 +11,9 @@ import (
 
 	"github.com/go-git/go-git/v5"
 	"github.com/go-git/go-git/v5/plumbing/object"
+	"github.com/happyhackingspace/vt/internal/ui"
 	"github.com/happyhackingspace/vt/pkg/provider"
+	tmpl "github.com/happyhackingspace/vt/pkg/template"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -224,10 +227,61 @@ providers: {docker-compose: {path: docker-compose.yaml}}
 	for update, clone := range clones {
 		c := newCLIAt(clone, &fakeProvider{})
 		c.rootCmd.SetArgs([]string{"template", update})
-		require.NoError(t, c.rootCmd.Execute())
+		out := captureStdout(t, func() { require.NoError(t, c.rootCmd.Execute()) })
 		// The full-screen view shows these templates again after an update.
 		assert.Contains(t, c.app.Templates, "vt-new", update)
+		assert.Contains(t, out, "1 new, 0 changed, 0 removed", update)
+		assert.Contains(t, out, "+ vt-new  N", update)
+
+		c.rootCmd.SetArgs([]string{"template", update})
+		out = captureStdout(t, func() { require.NoError(t, c.rootCmd.Execute()) })
+		assert.Contains(t, out, "nothing changed", update)
 	}
+}
+
+// TestUpdated checks what an update says about the templates that it changed.
+func TestUpdated(t *testing.T) {
+	lab := func(name string) tmpl.Template { return tmpl.Template{Info: tmpl.Info{Name: name}} }
+	style := ui.Style{}
+
+	assert.Equal(t, "\n  ✓ 1 template downloaded\n\n  To find a lab, run: vt list\n\n",
+		updated(style, nil, map[string]tmpl.Template{"vt-a": lab("A")}), "a first download names no template")
+
+	before := map[string]tmpl.Template{"vt-a": lab("A"), "vt-b": lab("B"), "vt-c": lab("C")}
+	after := map[string]tmpl.Template{"vt-a": lab("A"), "vt-b": lab("B2"), "vt-d": lab("D")}
+	out := updated(style, before, after)
+	assert.Contains(t, out, "✓ 3 templates  1 new, 1 changed, 1 removed")
+	assert.Contains(t, out, "+ vt-d  D\n")
+	assert.Contains(t, out, "- vt-c  C\n")
+	assert.NotContains(t, out, "vt-b", "a changed template is only counted")
+
+	many := map[string]tmpl.Template{"vt-a": lab("A")}
+	for i := range listedChanges + 2 {
+		many[fmt.Sprintf("vt-n%02d", i)] = lab("")
+	}
+	out = updated(style, before, many)
+	assert.Contains(t, out, "+ vt-n09\n")
+	assert.NotContains(t, out, "vt-n10")
+	assert.Contains(t, out, "and 2 more")
+
+	assert.Contains(t, updated(ui.AlwaysColor(), before, after), ui.AlwaysColor().Good("+ vt-d"))
+}
+
+// TestPaintStatus checks that the status rows of the details get their colors,
+// and that output for a script stays plain.
+func TestPaintStatus(t *testing.T) {
+	fields := func() [][2]string {
+		return [][2]string{{"Status", "running"}, {"Health", "unhealthy"}, {"Address", "127.0.0.1:1 -> 80/tcp\n127.0.0.1:2 -> 81/tcp"}, {"ID", "running"}}
+	}
+	assert.Equal(t, fields(), paintStatus(ui.Style{}, fields()))
+
+	style := ui.AlwaysColor()
+	assert.Equal(t, [][2]string{
+		{"Status", style.Status("running")},
+		{"Health", style.Bad("unhealthy")},
+		{"Address", style.Address("127.0.0.1:1 -> 80/tcp") + "\n" + style.Address("127.0.0.1:2 -> 81/tcp")},
+		{"ID", "running"},
+	}, paintStatus(style, fields()))
 }
 
 func TestNoPlaybooks(t *testing.T) {

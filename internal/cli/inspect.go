@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"slices"
+	"strings"
 
 	"github.com/happyhackingspace/vt/internal/ui"
 	"github.com/happyhackingspace/vt/pkg/provider"
@@ -44,8 +45,9 @@ Without --id, inspect lists the deployments.`,
 			}
 
 			if template, err := templ.GetByID(c.app.Templates, templateID); err == nil {
-				fields := append(c.statusFields(cmd.Context(), templateID), template.Fields()...)
-				fmt.Println(ui.DetailsWidth(ui.NewStyle(os.Stdout), ui.Width(os.Stdout), fields...))
+				style := ui.NewStyle(os.Stdout)
+				fields := append(paintStatus(style, c.statusFields(cmd.Context(), templateID)), template.Fields()...)
+				fmt.Println(ui.DetailsWidth(style, ui.Width(os.Stdout), fields...))
 				return nil
 			}
 
@@ -62,6 +64,27 @@ Without --id, inspect lists the deployments.`,
 		return append(c.completeTemplateID(cmd, toComplete), c.completePlaybookID(cmd, toComplete)...)
 	})
 	return cmd
+}
+
+// paintStatus colors the status rows of the details: the status by how the lab
+// does, the health by how bad it is, and the part of an address to copy. Without
+// color the rows stay as they are.
+func paintStatus(style ui.Style, fields [][2]string) [][2]string {
+	for i, field := range fields {
+		switch field[0] {
+		case "Status":
+			fields[i][1] = style.Status(field[1])
+		case "Health":
+			fields[i][1] = style.Level(field[1])
+		case "Address":
+			lines := strings.Split(field[1], "\n")
+			for j, line := range lines {
+				lines[j] = style.Address(line)
+			}
+			fields[i][1] = strings.Join(lines, "\n")
+		}
+	}
+	return fields
 }
 
 // statusFields returns the status of the template with the given ID, as the

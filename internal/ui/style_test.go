@@ -20,7 +20,12 @@ func TestStyleWithColor(t *testing.T) {
 	s := Style{enabled: true}
 	assert.Contains(t, s.Status("running"), "\x1b[32m● running")
 	assert.Contains(t, s.Status("degraded"), "◐ degraded")
-	assert.Contains(t, s.Status("exited"), "○ exited")
+	assert.Equal(t, s.Bad("○ exited"), s.Status("exited"))
+	assert.Equal(t, s.Faint("○ stopped"), s.Status("stopped"), "a lab that never started is not a failure")
+	assert.Equal(t, s.Warn("? unknown"), s.Status("unknown"))
+	assert.Equal(t, s.Name("127.0.0.1:80")+" "+s.Faint("-> 80/tcp (web)"), s.Address("127.0.0.1:80 -> 80/tcp (web)"))
+	assert.Equal(t, s.Name("127.0.0.1:80"), s.Address("127.0.0.1:80"))
+	assert.Equal(t, "127.0.0.1:80 -> 80/tcp", Style{}.Address("127.0.0.1:80 -> 80/tcp"))
 	assert.Contains(t, s.Heading("Usage:"), "\x1b[1mUsage:")
 	assert.Empty(t, s.Faint(""))
 }
