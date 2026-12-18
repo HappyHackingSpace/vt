@@ -112,6 +112,14 @@ func TestLoadComposeProjectWarnsAboutHostAccess(t *testing.T) {
 		`volumes: ["./data:/d"]`:  "",
 		`volumes: [".:/d"]`:       "",
 		`volumes: ["/anonymous"]`: "",
+
+		"build: {context: ., ssh: [default]}":                                           "SSH agent or keys",
+		"build: {context: ., secrets: [token]}\nsecrets: {token: {environment: TOKEN}}": "a secret from the host",
+		"build: {context: /}":                                  "builds from / on the host",
+		"build: {context: ../}":                                "/labs on the host",
+		"build: {context: .}":                                  "",
+		"build: {context: ./app}":                              "",
+		"build: {context: https://github.com/example/lab.git}": "",
 	} {
 		_, logs := loadFixture(t, "services:\n  web:\n    image: busybox\n    "+config+"\n")
 		if want == "" {

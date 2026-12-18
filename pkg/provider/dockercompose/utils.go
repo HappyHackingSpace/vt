@@ -134,8 +134,8 @@ func bindLoopback(ports []types.ServicePortConfig) []types.ServicePortConfig {
 	return bound
 }
 
-// hostAccess says how a service can reach the host, one entry for each way. The
-// lab still starts: some vulnerabilities need this access.
+// hostAccess says how a service or its build can reach the host, one entry for
+// each way. The lab still starts: some vulnerabilities need this access.
 func hostAccess(service types.ServiceConfig, workingDir string) []string {
 	var found []string
 	if service.Privileged {
@@ -158,6 +158,19 @@ func hostAccess(service types.ServiceConfig, workingDir string) []string {
 			found = append(found, "can control Docker and with it the host")
 		} else if !isInside(workingDir, volume.Source) {
 			found = append(found, fmt.Sprintf("mounts %s from the host", volume.Source))
+		}
+	}
+	// The build runs before the container exists, with what the host gives it.
+	if build := service.Build; build != nil {
+		if len(build.SSH) > 0 {
+			found = append(found, "gives its build your SSH agent or keys")
+		}
+		if len(build.Secrets) > 0 {
+			found = append(found, "gives its build a secret from the host")
+		}
+		// A context that is not a path, such as a Git URL, reads nothing from the host.
+		if filepath.IsAbs(build.Context) && !isInside(workingDir, build.Context) {
+			found = append(found, fmt.Sprintf("builds from %s on the host", build.Context))
 		}
 	}
 	return found
