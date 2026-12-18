@@ -22,8 +22,9 @@ func (c *CLI) newStartCommand() *cobra.Command {
 		PreRunE: requireTarget,
 		Short:   "Start vulnerable environments by template ID or tags",
 		Example: `  vt start --id vt-juice-shop
-  vt start --tags sqli,xss         # more than one match: only lists them
-  vt start --tags sqli,xss --yes   # starts all of them`,
+  vt start --tags sqli,xss             # more than one match: only lists them
+  vt start --tags sqli,xss --dry-run   # lists them and starts nothing
+  vt start --tags sqli,xss --yes       # starts all of them`,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			providerName, err := cmd.Flags().GetString("provider")
 			if err != nil {
@@ -45,6 +46,19 @@ func (c *CLI) newStartCommand() *cobra.Command {
 			}
 
 			if templateID != "" {
+				dryRun, err := cmd.Flags().GetBool("dry-run")
+				if err != nil {
+					return err
+				}
+				if dryRun {
+					template, err := tmpl.GetByID(c.app.Templates, templateID)
+					if err != nil {
+						return err
+					}
+					printPlan(cmd.OutOrStdout(), "start", []tmpl.Template{*template}, nil)
+					dryRunNote("start", 1, 0)
+					return nil
+				}
 				return c.startTemplate(cmd.Context(), prov, templateID)
 			}
 
@@ -71,13 +85,14 @@ func (c *CLI) newStartCommand() *cobra.Command {
 }
 
 // idsToStart returns the templates that have one of the --tags and do not run
-// yet, sorted by ID.
+// yet, sorted by ID. With --dry-run, or with more than one template and no
+// --yes, it prints the templates as a table and returns no ID.
 func (c *CLI) idsToStart(cmd *cobra.Command, prov provider.Provider) ([]string, error) {
 	tags, err := targetTags(cmd)
 	if err != nil {
 		return nil, err
 	}
-	matched := templateIDs(tmpl.GetFiltered(c.app.Templates, "", tags))
+	matched := tmpl.GetFiltered(c.app.Templates, "", tags)
 	if len(matched) == 0 {
 		return nil, fmt.Errorf("no template has the tag %s", strings.Join(tags, " or "))
 	}
@@ -86,16 +101,24 @@ func (c *CLI) idsToStart(cmd *cobra.Command, prov provider.Provider) ([]string, 
 	if err != nil {
 		return nil, err
 	}
-	ids := slices.DeleteFunc(matched, func(id string) bool {
-		running := slices.ContainsFunc(deployments, func(d provider.ListDeployment) bool {
-			return d.TemplateID == id && d.Status == "running"
-		})
-		if running {
-			log.Info().Msgf("%s already runs", id)
+	skipped := map[string]string{}
+	for _, d := range deployments {
+		if d.Status == "running" {
+			skipped[d.TemplateID] = "already runs"
 		}
-		return running
-	})
-	return ids, confirmMany(cmd, ids)
+	}
+	ids := slices.DeleteFunc(templateIDs(matched), func(id string) bool { return skipped[id] != "" })
+
+	listed, err := planOnly(cmd, "start", ids, matched, skipped)
+	if listed || err != nil {
+		return nil, err
+	}
+	for _, template := range matched {
+		if skipped[template.ID] != "" {
+			log.Info().Msgf("%s already runs", template.ID)
+		}
+	}
+	return ids, nil
 }
 
 // startTemplate starts the template with the given ID and prints its
