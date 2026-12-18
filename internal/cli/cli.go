@@ -16,6 +16,7 @@ import (
 	"github.com/happyhackingspace/vt/internal/logger"
 	"github.com/happyhackingspace/vt/internal/ui"
 	"github.com/rs/zerolog"
+	"github.com/rs/zerolog/log"
 	"github.com/spf13/cobra"
 )
 
@@ -143,6 +144,32 @@ func requireID(cmd *cobra.Command, _ []string) error {
 		return errors.New("--id is empty")
 	}
 	return nil
+}
+
+// optionalID is requireID for a command that also runs without --id: only an
+// --id that the user wrote must have a value.
+func optionalID(cmd *cobra.Command, args []string) error {
+	if !cmd.Flags().Changed("id") {
+		return nil
+	}
+	return requireID(cmd, args)
+}
+
+// listForID is what a command prints when it needs --id and has none: the
+// table of "vt ps", and on stderr the command to type next. hint is that
+// command without the ID, and the first deployment completes it.
+func (c *CLI) listForID(ctx context.Context, hint string) error {
+	deployments, err := c.deployments(ctx)
+	if len(deployments) == 0 {
+		if err == nil {
+			log.Info().Msg("there is no deployment")
+			log.Info().Msg("to find a lab, run: vt list")
+		}
+		return err
+	}
+	printDeployments(deployments)
+	log.Info().Msg(hint + " " + deployments[0].TemplateID)
+	return err
 }
 
 // helpEntry matches a help line with two columns: a command, a flag or an

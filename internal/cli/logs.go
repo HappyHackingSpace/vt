@@ -8,7 +8,6 @@ import (
 	"github.com/happyhackingspace/vt/internal/logger"
 	"github.com/happyhackingspace/vt/pkg/provider"
 	tmpl "github.com/happyhackingspace/vt/pkg/template"
-	"github.com/rs/zerolog/log"
 	"github.com/spf13/cobra"
 )
 
@@ -23,9 +22,12 @@ func (c *CLI) newLogsCommand() *cobra.Command {
 		Short: "Show the last log lines of a deployment",
 		Long: `Show the last log lines of a deployment, also of one that exited.
 
-Each line starts with the name of its container.`,
+Each line starts with the name of its container.
+
+Without --id, logs lists the deployments.`,
 		Example: `  vt logs --id vt-juice-shop
-  vt logs --id vt-juice-shop --lines 20`,
+  vt logs --id vt-juice-shop --lines 20
+  vt logs                                  # list the deployments`,
 		PreRunE: func(cmd *cobra.Command, args []string) error {
 			lines, err := cmd.Flags().GetInt("lines")
 			if err != nil {
@@ -35,9 +37,12 @@ Each line starts with the name of its container.`,
 				cmd.SilenceUsage = false
 				return errors.New("--lines must be 1 or more")
 			}
-			return requireID(cmd, args)
+			return optionalID(cmd, args)
 		},
 		RunE: func(cmd *cobra.Command, _ []string) error {
+			if !cmd.Flags().Changed("id") {
+				return c.listForID(cmd.Context(), "to read the logs of a lab, run: vt logs --id")
+			}
 			id, err := cmd.Flags().GetString("id")
 			if err != nil {
 				return err
@@ -72,12 +77,9 @@ Each line starts with the name of its container.`,
 		},
 	}
 
-	cmd.Flags().String("id", "", "Specify the template ID of the deployment")
+	cmd.Flags().String("id", "", "Specify the template ID of the deployment, list the deployments without it")
 	cmd.Flags().IntP("lines", "n", logLineCount, "Number of lines to show for each container")
 	cmd.Flags().StringP("provider", "p", tmpl.DockerComposeProvider, "Specify the provider of the deployment")
-	if err := cmd.MarkFlagRequired("id"); err != nil {
-		log.Fatal().Msgf("%v", err)
-	}
 	completeFlag(cmd, "id", c.completeDeployedID)
 	completeFlag(cmd, "provider", c.completeProvider)
 

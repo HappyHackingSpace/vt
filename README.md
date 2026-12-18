@@ -33,13 +33,14 @@ go install github.com/happyhackingspace/vt/cmd/vt@latest
 ```bash
 vt ui                          # find, start and stop targets on one screen
 vt list                        # find a target
+vt inspect --id vt-juice-shop  # read its details and see if it runs
 vt start --id vt-juice-shop    # start it and print its address
 vt ps                          # see what runs and where it listens
 vt logs --id vt-juice-shop     # read its last log lines
 vt stop --id vt-juice-shop     # remove it and its data
 ```
 
-The first run downloads the [templates](https://github.com/HappyHackingSpace/vt-templates) to `~/.local/share/vt/templates`, or to `$XDG_DATA_HOME/vt/templates` when that variable is set. An install that has `~/vt-templates` keeps it. Ports listen on `127.0.0.1` only. A lab that can reach your host, for example with a privileged container, starts with a warning.
+The first run downloads the [templates](https://github.com/HappyHackingSpace/vt-templates) to `~/.local/share/vt/templates`, or to `$XDG_DATA_HOME/vt/templates` when that variable is set. An install that has `~/vt-templates` keeps it. `vt logs` and `vt inspect` without `--id` list the deployments and print the next command to type. Ports listen on `127.0.0.1` only. A lab that can reach your host, for example with a privileged container, starts with a warning.
 
 ## Documentation
 
