@@ -11,6 +11,7 @@ We welcome contributions from everyone! Here's how you can contribute:
     - Make your changes
     - If you want to add a new vulnerable target template, please contribute to our separate templates repository: [vt-templates](https://github.com/HappyHackingSpace/vt-templates). You can check the [example template](https://github.com/HappyHackingSpace/vt-templates/blob/main/cves/vt-2024-53995/index.yaml).
     - Test your changes locally before submitting
+    - If you change a rule for template files, read [docs/template-schema.md](docs/template-schema.md): it lists each rule and the test that proves it.
 
 3. **Submit a Pull Request**
     - Open a pull request targeting the **`main`** branch
