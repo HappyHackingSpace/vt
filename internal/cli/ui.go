@@ -133,6 +133,11 @@ func (c *CLI) runScreen(ctx context.Context, first page, filter string, tags []s
 			return err
 		}
 		again, err := c.act(ctx, chosen)
+		data.notice = ""
+		if err != nil && chosen.kind == actionUpdate && ctx.Err() == nil {
+			// The templates on the disk are as they were, so the screen stays.
+			data.notice, err = "update failed: "+err.Error(), nil
+		}
 		if err != nil || !again {
 			return err
 		}
