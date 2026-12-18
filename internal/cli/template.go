@@ -10,15 +10,19 @@ import (
 	"github.com/spf13/cobra"
 )
 
-// newTemplateCommand creates the template command.
+// newTemplateCommand creates the template command with its subcommands.
 func (c *CLI) newTemplateCommand() *cobra.Command {
 	cmd := &cobra.Command{
-		Use:   "template",
-		Args:  cobra.NoArgs,
-		Short: "Update or list the templates on this machine",
-		Example: `  vt template --update
-  vt template --list --filter wordpress
-  vt template --schema > index.schema.json   # for editors and CI`,
+		Use:     "template",
+		Args:    cobra.NoArgs,
+		PreRunE: requireTemplateFlags,
+		Short:   "Update or list the templates on this machine",
+		Long: `Update or list the templates on this machine.
+
+To search the templates use "vt list".`,
+		Example: `  vt template update
+  vt template schema > index.schema.json   # for editors and CI
+  vt template --list --filter wordpress`,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			list, err := cmd.Flags().GetBool("list")
 			if err != nil {
@@ -40,16 +44,7 @@ func (c *CLI) newTemplateCommand() *cobra.Command {
 				return err
 			}
 			if schema {
-				data, err := tmpl.Schema()
-				if err != nil {
-					return err
-				}
-				_, err = fmt.Fprintln(cmd.OutOrStdout(), string(data))
-				return err
-			}
-
-			if filter != "" && !list {
-				return errors.New("--filter can only be used with --list")
+				return printSchema(cmd)
 			}
 
 			if !list && !update {
@@ -69,12 +64,73 @@ func (c *CLI) newTemplateCommand() *cobra.Command {
 	}
 
 	cmd.Flags().BoolP("list", "l", false, "List available templates")
-	cmd.Flags().BoolP("update", "u", false, "Fetch templates repository to local working directory")
+	cmd.Flags().BoolP("update", "u", false, "Download the newest templates, the same as \"vt template update\"")
 	cmd.Flags().StringP("filter", "f", "", "Filter templates by a part of the ID, name or a tag (only works with --list)")
-	cmd.Flags().Bool("schema", false, "Print the JSON Schema of a template file (index.yaml)")
+	cmd.Flags().Bool("schema", false, "Print the JSON Schema of a template file (index.yaml), the same as \"vt template schema\"")
 	cmd.MarkFlagsMutuallyExclusive("list", "update", "schema")
 
+	cmd.AddCommand(c.newTemplateUpdateCommand())
+	cmd.AddCommand(newTemplateSchemaCommand())
 	return cmd
+}
+
+// newTemplateUpdateCommand creates the template update subcommand.
+func (c *CLI) newTemplateUpdateCommand() *cobra.Command {
+	return &cobra.Command{
+		Use:   "update",
+		Args:  cobra.NoArgs,
+		Short: "Download the newest templates",
+		Long: `Download the newest templates.
+
+An update keeps your own files. It stops, and changes nothing, when it would replace one of them or when the download
+fails. An update that was interrupted is undone by the next one.`,
+		Example: `  vt template update`,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			return c.updateTemplates(cmd.Context())
+		},
+	}
+}
+
+// newTemplateSchemaCommand creates the template schema subcommand.
+func newTemplateSchemaCommand() *cobra.Command {
+	return &cobra.Command{
+		Use:     "schema",
+		Args:    cobra.NoArgs,
+		Short:   "Print the JSON Schema of a template file (index.yaml)",
+		Example: `  vt template schema > index.schema.json   # for editors and CI`,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			return printSchema(cmd)
+		},
+	}
+}
+
+// printSchema writes the JSON Schema of a template file to stdout.
+func printSchema(cmd *cobra.Command) error {
+	data, err := tmpl.Schema()
+	if err != nil {
+		return err
+	}
+	_, err = fmt.Fprintln(cmd.OutOrStdout(), string(data))
+	return err
+}
+
+// requireTemplateFlags rejects flags that do not work together before the command
+// runs. An empty --filter counts too: a script that passes an unset variable must
+// not get exit code 0.
+func requireTemplateFlags(cmd *cobra.Command, _ []string) error {
+	cmd.SilenceUsage = false
+	if err := cmd.ValidateFlagGroups(); err != nil {
+		return err
+	}
+	list, err := cmd.Flags().GetBool("list")
+	if err != nil {
+		return err
+	}
+	if cmd.Flags().Changed("filter") && !list {
+		return errors.New("--filter can only be used with --list")
+	}
+	cmd.SilenceUsage = true
+	return nil
 }
 
 // updateTemplates downloads the newest templates and loads them.
@@ -83,9 +139,5 @@ func (c *CLI) updateTemplates(ctx context.Context) error {
 	if err := tmpl.SyncTemplates(ctx, c.app.Config.TemplatesPath); err != nil {
 		return err
 	}
-	if err := c.app.LoadTemplates(ctx); err != nil {
-		return err
-	}
-	log.Info().Msg("Templates updated successfully")
-	return nil
+	return c.app.LoadTemplates(ctx)
 }

@@ -38,7 +38,7 @@ func TestCommandsRejectPositionalArgs(t *testing.T) {
 	assert.Len(t, root.Commands(), 9)
 
 	// A parent command must also fail on a mistyped subcommand.
-	for _, args := range [][]string{{"playbook", "rnu"}, {"list", "xss"}} {
+	for _, args := range [][]string{{"playbook", "rnu"}, {"template", "updaet"}, {"list", "xss"}} {
 		root.SetArgs(args)
 		root.SetOut(io.Discard)
 		root.SetErr(io.Discard)
@@ -169,6 +169,8 @@ func TestCommandsReturnErrors(t *testing.T) {
 		"playbook stop":       {fakeProvider{stopErr: down}, []string{"playbook", "stop", "--id", "vt-pb-1"}, "failed templates: vt-a, vt-missing"},
 		"list and update":     {fakeProvider{}, []string{"template", "--list", "--update"}, "none of the others can be"},
 		"filter without list": {fakeProvider{}, []string{"template", "--filter", "x"}, "--filter can only be used with --list"},
+		"empty filter":        {fakeProvider{}, []string{"template", "--filter="}, "--filter can only be used with --list"},
+		"filter and schema":   {fakeProvider{}, []string{"template", "--schema", "--filter", "x"}, "--filter can only be used with --list"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			root := newRoot(t, &tt.fake)
@@ -220,7 +222,7 @@ func TestBannerOnlyInRootHelp(t *testing.T) {
 
 	for args, want := range map[string]int{
 		"": 1, "--help": 1, "help": 1,
-		"ps": 0, "list": 0, "start --help": 0, "playbook": 0, "--version": 0,
+		"ps": 0, "list": 0, "start --help": 0, "playbook": 0, "template": 0, "--version": 0,
 		"start": 0, // fails: no --id
 	} {
 		count := 0
@@ -307,6 +309,9 @@ func TestUsageOnError(t *testing.T) {
 		"inspect --id vt-b":  "",
 		"start --id vt-b":    "",
 		"logs --id vt-a -n0": "Usage:\n  vt logs [flags]",
+
+		"template --list --update": "Usage:\n  vt template [flags]",
+		"template --filter vt-a":   "Usage:\n  vt template [flags]",
 	} {
 		c := newCLI(t, &fakeProvider{})
 		c.rootCmd.SetOut(nil) // as in main: cobra then writes to stderr too
@@ -330,16 +335,18 @@ func TestAge(t *testing.T) {
 }
 
 // TestTemplateSchema checks that the schema goes to stdout as JSON and nothing
-// else, so that "vt template --schema > file" gives a usable file.
+// else, so that "vt template schema > file" gives a usable file.
 func TestTemplateSchema(t *testing.T) {
-	root := New(app.NewApp(nil, app.DefaultConfig())).rootCmd
-	var out bytes.Buffer
-	root.SetOut(&out)
-	root.SetErr(io.Discard)
-	root.SetArgs([]string{"template", "--schema"})
-	require.NoError(t, root.Execute())
+	for _, args := range [][]string{{"template", "--schema"}, {"template", "schema"}} {
+		root := New(app.NewApp(nil, app.DefaultConfig())).rootCmd
+		var out bytes.Buffer
+		root.SetOut(&out)
+		root.SetErr(io.Discard)
+		root.SetArgs(args)
+		require.NoError(t, root.Execute())
 
-	var schema map[string]any
-	require.NoError(t, json.Unmarshal(out.Bytes(), &schema))
-	assert.Equal(t, "vt template", schema["title"])
+		var schema map[string]any
+		require.NoError(t, json.Unmarshal(out.Bytes(), &schema), args)
+		assert.Equal(t, "vt template", schema["title"])
+	}
 }

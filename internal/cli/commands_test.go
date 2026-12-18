@@ -207,9 +207,11 @@ func TestTemplateUpdate(t *testing.T) {
 		require.NoError(t, err)
 	}
 	commit()
-	clone := filepath.Join(t.TempDir(), "templates")
-	_, err = git.PlainClone(clone, false, &git.CloneOptions{URL: upstream, Depth: 1})
-	require.NoError(t, err)
+	clones := map[string]string{"--update": filepath.Join(t.TempDir(), "flag"), "update": filepath.Join(t.TempDir(), "subcommand")}
+	for _, clone := range clones {
+		_, err = git.PlainClone(clone, false, &git.CloneOptions{URL: upstream, Depth: 1})
+		require.NoError(t, err)
+	}
 
 	lab := filepath.Join(upstream, "labs", "vt-new")
 	require.NoError(t, os.MkdirAll(lab, 0o750))
@@ -219,11 +221,13 @@ providers: {docker-compose: {path: docker-compose.yaml}}
 `), 0o600))
 	commit()
 
-	c := newCLIAt(clone, &fakeProvider{})
-	c.rootCmd.SetArgs([]string{"template", "--update"})
-	require.NoError(t, c.rootCmd.Execute())
-	// The full-screen view shows these templates again after an update.
-	assert.Contains(t, c.app.Templates, "vt-new")
+	for update, clone := range clones {
+		c := newCLIAt(clone, &fakeProvider{})
+		c.rootCmd.SetArgs([]string{"template", update})
+		require.NoError(t, c.rootCmd.Execute())
+		// The full-screen view shows these templates again after an update.
+		assert.Contains(t, c.app.Templates, "vt-new", update)
+	}
 }
 
 func TestNoPlaybooks(t *testing.T) {
