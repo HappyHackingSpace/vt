@@ -1,6 +1,7 @@
 package template
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -18,12 +19,20 @@ import (
 	"github.com/go-git/go-git/v5/config"
 	"github.com/go-git/go-git/v5/plumbing"
 	"github.com/go-git/go-git/v5/plumbing/filemode"
+	"github.com/go-git/go-git/v5/plumbing/format/index"
 	"github.com/go-git/go-git/v5/plumbing/object"
 	"github.com/rs/zerolog/log"
 )
 
 // upstreamRef records the remote HEAD of the last update.
 const upstreamRef = "refs/vt/upstream"
+
+// previousRef records the commit that an update started from. It exists only while
+// the update writes files, so finding it means that the update was interrupted.
+//
+// shortcut: two updates at the same time are not locked out, and the second one
+// can undo the first. Add a lock file when a user runs updates in parallel.
+const previousRef = "refs/vt/previous"
 
 // syncTimeout ends a download that hangs on a bad network.
 const syncTimeout = 10 * time.Minute
@@ -87,6 +96,10 @@ func updateTemplatesRepo(ctx context.Context, repo *git.Repository, repoPath str
 		return err
 	}
 
+	if err := undoInterrupted(repo, worktree, repoPath); err != nil {
+		return err
+	}
+
 	status, err := worktree.Status()
 	if err != nil {
 		return err
@@ -145,12 +158,180 @@ func updateTemplatesRepo(ctx context.Context, repo *git.Repository, repoPath str
 	}
 
 	if unborn {
+		// shortcut: an interruption here is not undone, because there is no earlier
+		// commit to go back to. Clone again when a user still has such a repository.
 		if err := repo.Storer.SetReference(head); err != nil {
 			return err
 		}
+		if err := worktree.Reset(&git.ResetOptions{Mode: git.MergeReset, Commit: upstream.Hash()}); err != nil {
+			return err
+		}
+		return nil
+	}
+	return moveTo(repo, worktree, repoPath, head.Hash(), upstream.Hash())
+}
+
+// moveTo writes the files of commit next over those of commit previous. When that
+// fails it puts previous back.
+func moveTo(repo *git.Repository, worktree *git.Worktree, repoPath string, previous, next plumbing.Hash) error {
+	if err := repo.Storer.SetReference(plumbing.NewHashReference(previousRef, previous)); err != nil {
+		return err
 	}
 	// HardReset would delete untracked files, such as a template in development.
-	return worktree.Reset(&git.ResetOptions{Mode: git.MergeReset, Commit: upstream.Hash()})
+	if err := worktree.Reset(&git.ResetOptions{Mode: git.MergeReset, Commit: next}); err != nil {
+		return errors.Join(err, undo(repo, worktree, repoPath, previous, next))
+	}
+	return repo.Storer.RemoveReference(previousRef)
+}
+
+// undoInterrupted puts back the files that the last update started from, when
+// that update did not finish. It needs no network.
+func undoInterrupted(repo *git.Repository, worktree *git.Worktree, repoPath string) error {
+	if err := removeEmptyRefs(repoPath); err != nil {
+		return err
+	}
+	marker, err := repo.Reference(previousRef, false)
+	if errors.Is(err, plumbing.ErrReferenceNotFound) {
+		return nil
+	}
+	if err == nil {
+		_, err = repo.CommitObject(marker.Hash())
+	}
+	if err != nil {
+		// Without its commit the marker is of no use.
+		return repo.Storer.RemoveReference(previousRef)
+	}
+
+	upstream, err := repo.Reference(upstreamRef, true)
+	if err != nil {
+		return err
+	}
+	head, err := repo.Head()
+	if err == nil && head.Hash() != marker.Hash() && head.Hash() != upstream.Hash() {
+		// The user moved the clone to another commit since then.
+		return repo.Storer.RemoveReference(previousRef)
+	}
+
+	log.Warn().Msgf("the last update did not finish, going back to %s first", shortHash(marker.Hash()))
+	return undo(repo, worktree, repoPath, marker.Hash(), upstream.Hash())
+}
+
+// removeEmptyRefs deletes the refs that an update was writing when it was
+// interrupted. One empty ref makes every later fetch fail, and the next fetch
+// writes them again. The branches stay: only the user writes those without a marker.
+func removeEmptyRefs(repoPath string) error {
+	for _, dir := range []string{"refs/vt", "refs/remotes"} {
+		root := filepath.Join(repoPath, ".git", filepath.FromSlash(dir))
+		err := filepath.WalkDir(root, func(file string, entry fs.DirEntry, err error) error {
+			if entry == nil {
+				return nil // there is no such directory, also when .git is a file
+			}
+			if err != nil || entry.IsDir() {
+				return err
+			}
+			info, err := entry.Info()
+			if err != nil || info.Size() > 0 {
+				return err
+			}
+			return os.Remove(file) // #nosec G122 -- the git data of the clone that vt owns
+		})
+		if err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// undo puts the files of commit previous back after an update to commit next
+// stopped at any point. It stops before the first change when a file holds
+// something that the update did not write.
+func undo(repo *git.Repository, worktree *git.Worktree, repoPath string, previous, next plumbing.Hash) error {
+	before, err := commitFiles(repo, previous)
+	if err != nil {
+		return err
+	}
+	after, err := commitFiles(repo, next)
+	if err != nil {
+		return err
+	}
+	changed := map[string]bool{}
+	for _, files := range []map[string]object.TreeEntry{before, after} {
+		for name := range files {
+			if before[name].Hash != after[name].Hash || before[name].Mode != after[name].Mode {
+				changed[name] = true
+			}
+		}
+	}
+	names := slices.Sorted(maps.Keys(changed))
+
+	file, err := foreignFile(repoPath, names, changed, func(name string, content []byte) (bool, error) {
+		// git writes a file from its start, so an interrupted one holds the first part.
+		for _, files := range []map[string]object.TreeEntry{before, after} {
+			entry, ok := files[name]
+			if !ok {
+				continue
+			}
+			full, err := blobContent(repo, entry.Hash)
+			if err != nil {
+				return false, err
+			}
+			if bytes.HasPrefix(full, content) {
+				return true, nil
+			}
+		}
+		return false, nil
+	})
+	if err != nil {
+		return err
+	}
+	if file != "" {
+		return fmt.Errorf("the last update did not finish, and %s changed since then: "+
+			"move it away and run the command again", filepath.Join(repoPath, filepath.FromSlash(file)))
+	}
+
+	// The branch and the index can be half written, so do not read them.
+	head, err := repo.Reference(plumbing.HEAD, false)
+	if err != nil {
+		return err
+	}
+	branch := plumbing.HEAD
+	if head.Type() == plumbing.SymbolicReference {
+		branch = head.Target()
+	}
+	if err := repo.Storer.SetReference(plumbing.NewHashReference(branch, previous)); err != nil {
+		return err
+	}
+	if err := repo.Storer.SetIndex(&index.Index{Version: 2}); err != nil {
+		return err
+	}
+	if err := worktree.Reset(&git.ResetOptions{Mode: git.MixedReset, Commit: previous}); err != nil {
+		return err
+	}
+	// Without names HardReset would delete every untracked file.
+	if len(names) > 0 {
+		if err := worktree.Reset(&git.ResetOptions{Mode: git.HardReset, Commit: previous, Files: names}); err != nil {
+			return err
+		}
+	}
+	return repo.Storer.RemoveReference(previousRef)
+}
+
+func blobContent(repo *git.Repository, hash plumbing.Hash) ([]byte, error) {
+	blob, err := repo.BlobObject(hash)
+	if err != nil {
+		return nil, err
+	}
+	reader, err := blob.Reader()
+	if err != nil {
+		return nil, err
+	}
+	content, err := io.ReadAll(reader)
+	return content, errors.Join(err, reader.Close())
+}
+
+// shortHash returns the part of a commit hash that people read.
+func shortHash(hash plumbing.Hash) string {
+	return hash.String()[:7]
 }
 
 // checkUpdate returns an error when a move from commit head to commit upstream

@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 	"time"
 
@@ -387,4 +388,230 @@ func TestSyncTemplatesKeepsTemplates(t *testing.T) {
 
 	assert.ErrorContains(t, SyncTemplates(t.Context(), clone), "has no template")
 	assert.Equal(t, labFiles("vt-a", "A"), filesIn(t, clone))
+}
+
+// setOrigin changes the address that the clone updates from.
+func setOrigin(t *testing.T, clone, address string) {
+	t.Helper()
+	repo, err := git.PlainOpen(clone)
+	require.NoError(t, err)
+	cfg, err := repo.Config()
+	require.NoError(t, err)
+	cfg.Remotes["origin"].URLs = []string{address}
+	require.NoError(t, repo.SetConfig(cfg))
+}
+
+const noNetwork = "http://127.0.0.1:1/x"
+
+// The versions of the upstream around an interrupted update: files change,
+// appear and disappear, and a file and a directory swap places.
+var (
+	interruptedBefore = merge(labFiles("vt-a", "A"), labFiles("vt-gone", "G"), labFiles("vt-same", "S"),
+		map[string]string{"labs/to-dir": "file", "labs/to-file/x/y": "deep"})
+	interruptedAfter = merge(labFiles("vt-a", "Changed"), labFiles("vt-new", "N"), labFiles("vt-same", "S"),
+		map[string]string{"labs/to-dir/x/y": "deep", "labs/to-file": "file"})
+)
+
+// interruptUpdate returns a clone in which an update stopped at a point that stop
+// builds. The update had fetched, and had written its marker. The steps after that
+// are those of Worktree.Reset: branch, index, then one file after the other.
+func interruptUpdate(t *testing.T, stop func(t *testing.T, clone string, repo *git.Repository, next plumbing.Hash)) (clone string, previous, next plumbing.Hash) {
+	t.Helper()
+	upstream, clone := cloneOf(t, interruptedBefore)
+	previous = headOf(t, clone)
+	next = publish(t, upstream, interruptedAfter)
+
+	repo, err := git.PlainOpen(clone)
+	require.NoError(t, err)
+	require.NoError(t, repo.Fetch(&git.FetchOptions{RefSpecs: []config.RefSpec{"+HEAD:" + upstreamRef}}))
+	require.NoError(t, repo.Storer.SetReference(plumbing.NewHashReference(previousRef, previous)))
+	writeFile(t, clone, "labs/mine/notes", "mine")
+	stop(t, clone, repo, next)
+	return clone, previous, next
+}
+
+// moveBranch is the first step of Worktree.Reset.
+func moveBranch(t *testing.T, repo *git.Repository, next plumbing.Hash) {
+	t.Helper()
+	worktree, err := repo.Worktree()
+	require.NoError(t, err)
+	require.NoError(t, worktree.Reset(&git.ResetOptions{Mode: git.SoftReset, Commit: next}))
+}
+
+// moveIndex is the first and the second step of Worktree.Reset.
+func moveIndex(t *testing.T, repo *git.Repository, next plumbing.Hash) {
+	t.Helper()
+	worktree, err := repo.Worktree()
+	require.NoError(t, err)
+	require.NoError(t, worktree.Reset(&git.ResetOptions{Mode: git.MixedReset, Commit: next}))
+}
+
+func TestSyncTemplatesUndoesInterruptedUpdate(t *testing.T) {
+	truncate := func(t *testing.T, size int64, parts ...string) {
+		t.Helper()
+		require.NoError(t, os.Truncate(filepath.Join(parts...), size))
+	}
+	remove := func(t *testing.T, parts ...string) {
+		t.Helper()
+		require.NoError(t, os.RemoveAll(filepath.Join(parts...)))
+	}
+
+	for name, stop := range map[string]func(t *testing.T, clone string, repo *git.Repository, next plumbing.Hash){
+		"marker half written": func(t *testing.T, clone string, _ *git.Repository, _ plumbing.Hash) {
+			truncate(t, 0, clone, ".git", "refs", "vt", "previous")
+		},
+		"fetched refs half written": func(t *testing.T, clone string, _ *git.Repository, _ plumbing.Hash) {
+			remove(t, clone, ".git", "refs", "vt", "previous")
+			truncate(t, 0, clone, ".git", "refs", "vt", "upstream")
+			truncate(t, 0, clone, ".git", "refs", "remotes", "origin", "master")
+		},
+		"marker written": func(*testing.T, string, *git.Repository, plumbing.Hash) {},
+		"branch half written": func(t *testing.T, clone string, _ *git.Repository, _ plumbing.Hash) {
+			truncate(t, 0, clone, ".git", "refs", "heads", "master")
+		},
+		"branch moved": func(t *testing.T, _ string, repo *git.Repository, next plumbing.Hash) {
+			moveBranch(t, repo, next)
+		},
+		"index half written": func(t *testing.T, clone string, repo *git.Repository, next plumbing.Hash) {
+			moveIndex(t, repo, next)
+			truncate(t, 100, clone, ".git", "index")
+		},
+		"index empty": func(t *testing.T, clone string, repo *git.Repository, next plumbing.Hash) {
+			moveIndex(t, repo, next)
+			truncate(t, 0, clone, ".git", "index")
+		},
+		"index moved": func(t *testing.T, _ string, repo *git.Repository, next plumbing.Hash) {
+			moveIndex(t, repo, next)
+		},
+		"some files written": func(t *testing.T, clone string, repo *git.Repository, next plumbing.Hash) {
+			moveIndex(t, repo, next)
+			writeFile(t, clone, "labs/vt-a/index.yaml", interruptedAfter["labs/vt-a/index.yaml"])
+			writeFile(t, clone, "labs/vt-new/index.yaml", interruptedAfter["labs/vt-new/index.yaml"])
+			remove(t, clone, "labs", "vt-gone", "index.yaml")
+		},
+		"file half written": func(t *testing.T, clone string, repo *git.Repository, next plumbing.Hash) {
+			moveIndex(t, repo, next)
+			writeFile(t, clone, "labs/vt-a/index.yaml", interruptedAfter["labs/vt-a/index.yaml"][:24])
+			writeFile(t, clone, "labs/vt-new/index.yaml", "")
+		},
+		"file removed": func(t *testing.T, clone string, repo *git.Repository, next plumbing.Hash) {
+			moveIndex(t, repo, next)
+			remove(t, clone, "labs", "vt-a", "index.yaml")
+		},
+		"file and directory swapped": func(t *testing.T, clone string, repo *git.Repository, next plumbing.Hash) {
+			moveIndex(t, repo, next)
+			remove(t, clone, "labs", "to-dir")
+			writeFile(t, clone, "labs/to-dir/x/y", "deep")
+			remove(t, clone, "labs", "to-file")
+			writeFile(t, clone, "labs/to-file", "file")
+		},
+		"marker left": func(t *testing.T, _ string, repo *git.Repository, next plumbing.Hash) {
+			worktree, err := repo.Worktree()
+			require.NoError(t, err)
+			require.NoError(t, worktree.Reset(&git.ResetOptions{Mode: git.MergeReset, Commit: next}))
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			mine := map[string]string{"labs/mine/notes": "mine"}
+
+			clone, _, next := interruptUpdate(t, stop)
+			require.NoError(t, SyncTemplates(t.Context(), clone))
+			assert.Equal(t, merge(interruptedAfter, mine), filesIn(t, clone))
+			assert.Equal(t, next, headOf(t, clone))
+			require.NoError(t, SyncTemplates(t.Context(), clone), "the update after that")
+
+			clone, previous, _ := interruptUpdate(t, stop)
+			setOrigin(t, clone, noNetwork)
+			assert.Error(t, SyncTemplates(t.Context(), clone))
+			assert.Equal(t, merge(interruptedBefore, mine), filesIn(t, clone), "without network")
+			assert.Equal(t, previous, headOf(t, clone), "without network")
+		})
+	}
+}
+
+// TestSyncTemplatesKeepsUntrackedFilesWithoutChanges covers an interrupted update
+// between two commits with the same files: a hard reset of no files deletes every
+// untracked file.
+func TestSyncTemplatesKeepsUntrackedFilesWithoutChanges(t *testing.T) {
+	_, clone := cloneOf(t, labFiles("vt-a", "A"))
+	repo, err := git.PlainOpen(clone)
+	require.NoError(t, err)
+	for _, name := range []plumbing.ReferenceName{previousRef, upstreamRef} {
+		require.NoError(t, repo.Storer.SetReference(plumbing.NewHashReference(name, headOf(t, clone))))
+	}
+	writeFile(t, clone, "notes", "mine")
+
+	require.NoError(t, SyncTemplates(t.Context(), clone))
+	assert.FileExists(t, filepath.Join(clone, "notes"))
+}
+
+// TestSyncTemplatesKeepsWorkAfterInterruptedUpdate checks that the undo leaves
+// a file alone that the user wrote after the interruption.
+func TestSyncTemplatesKeepsWorkAfterInterruptedUpdate(t *testing.T) {
+	for name, file := range map[string]string{
+		"changed file": "labs/vt-a/index.yaml",
+		"new file":     "labs/vt-new/index.yaml",
+		"other file":   "labs/vt-same/index.yaml",
+	} {
+		t.Run(name, func(t *testing.T) {
+			clone, _, _ := interruptUpdate(t, func(t *testing.T, clone string, repo *git.Repository, next plumbing.Hash) {
+				moveIndex(t, repo, next)
+				writeFile(t, clone, file, "mine")
+			})
+			files := filesIn(t, clone)
+			for range 2 {
+				assert.ErrorContains(t, SyncTemplates(t.Context(), clone), filepath.FromSlash(file))
+				assert.Equal(t, files, filesIn(t, clone))
+			}
+		})
+	}
+
+	t.Run("commit", func(t *testing.T) {
+		var local plumbing.Hash
+		clone, _, _ := interruptUpdate(t, func(t *testing.T, clone string, repo *git.Repository, next plumbing.Hash) {
+			worktree, err := repo.Worktree()
+			require.NoError(t, err)
+			require.NoError(t, worktree.Reset(&git.ResetOptions{Mode: git.MergeReset, Commit: next}))
+			local = commitFile(t, clone, "mine", "1")
+		})
+		assert.ErrorContains(t, SyncTemplates(t.Context(), clone), "local commits")
+		assert.Equal(t, local, headOf(t, clone))
+	})
+}
+
+// TestSyncTemplatesWithSeparateGitDirectory covers a clone whose .git is a file
+// that names another directory.
+func TestSyncTemplatesWithSeparateGitDirectory(t *testing.T) {
+	upstream, clone := cloneOf(t, labFiles("vt-a", "A"))
+	want := publish(t, upstream, labFiles("vt-a", "Changed"))
+	gitDir := filepath.Join(t.TempDir(), "git")
+	require.NoError(t, os.Rename(filepath.Join(clone, ".git"), gitDir))
+	require.NoError(t, os.WriteFile(filepath.Join(clone, ".git"), []byte("gitdir: "+gitDir+"\n"), 0o600))
+
+	require.NoError(t, SyncTemplates(t.Context(), clone))
+	assert.Equal(t, want, headOf(t, clone))
+}
+
+// TestSyncTemplatesUndoesFailedUpdate covers an update that cannot write one of
+// its files, as on a full disk.
+func TestSyncTemplatesUndoesFailedUpdate(t *testing.T) {
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("needs a directory that this user cannot write")
+	}
+	before := merge(labFiles("vt-a", "A"), labFiles("vt-b", "B"))
+	after := merge(labFiles("vt-a", "Changed"), labFiles("vt-b", "Changed"))
+	upstream, clone := cloneOf(t, before)
+	head := headOf(t, clone)
+	publish(t, upstream, after)
+
+	locked := filepath.Join(clone, "labs", "vt-b")
+	require.NoError(t, os.Chmod(locked, 0o500))                      // #nosec G302 -- a directory
+	t.Cleanup(func() { assert.NoError(t, os.Chmod(locked, 0o700)) }) // #nosec G302 -- a directory
+	assert.ErrorIs(t, SyncTemplates(t.Context(), clone), fs.ErrPermission)
+	assert.Equal(t, before, filesIn(t, clone))
+	assert.Equal(t, head, headOf(t, clone))
+
+	require.NoError(t, os.Chmod(locked, 0o700)) // #nosec G302 -- a directory
+	require.NoError(t, SyncTemplates(t.Context(), clone))
+	assert.Equal(t, after, filesIn(t, clone))
 }
