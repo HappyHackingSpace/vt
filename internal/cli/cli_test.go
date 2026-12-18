@@ -38,7 +38,7 @@ func TestCommandsRejectPositionalArgs(t *testing.T) {
 	assert.Len(t, root.Commands(), 9)
 
 	// A parent command must also fail on a mistyped subcommand.
-	for _, args := range [][]string{{"playbook", "rnu"}, {"list", "xss"}} {
+	for _, args := range [][]string{{"playbook", "rnu"}, {"template", "updaet"}, {"list", "xss"}} {
 		root.SetArgs(args)
 		root.SetOut(io.Discard)
 		root.SetErr(io.Discard)
@@ -335,16 +335,18 @@ func TestAge(t *testing.T) {
 }
 
 // TestTemplateSchema checks that the schema goes to stdout as JSON and nothing
-// else, so that "vt template --schema > file" gives a usable file.
+// else, so that "vt template schema > file" gives a usable file.
 func TestTemplateSchema(t *testing.T) {
-	root := New(app.NewApp(nil, app.DefaultConfig())).rootCmd
-	var out bytes.Buffer
-	root.SetOut(&out)
-	root.SetErr(io.Discard)
-	root.SetArgs([]string{"template", "--schema"})
-	require.NoError(t, root.Execute())
+	for _, args := range [][]string{{"template", "--schema"}, {"template", "schema"}} {
+		root := New(app.NewApp(nil, app.DefaultConfig())).rootCmd
+		var out bytes.Buffer
+		root.SetOut(&out)
+		root.SetErr(io.Discard)
+		root.SetArgs(args)
+		require.NoError(t, root.Execute())
 
-	var schema map[string]any
-	require.NoError(t, json.Unmarshal(out.Bytes(), &schema))
-	assert.Equal(t, "vt template", schema["title"])
+		var schema map[string]any
+		require.NoError(t, json.Unmarshal(out.Bytes(), &schema), args)
+		assert.Equal(t, "vt template", schema["title"])
+	}
 }

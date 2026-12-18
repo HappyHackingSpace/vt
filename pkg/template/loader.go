@@ -82,7 +82,7 @@ func LoadRepo(ctx context.Context, repoPath string) (map[string]Template, map[st
 	}
 
 	if len(templates) == 0 && len(playbooks) == 0 {
-		return nil, nil, fmt.Errorf("no templates in %s, run 'vt template --update' to download them", repoPath)
+		return nil, nil, fmt.Errorf("no templates in %s, run 'vt template update' to download them", repoPath)
 	}
 	for _, id := range slices.Sorted(maps.Keys(playbooks)) {
 		for _, templateID := range playbooks[id].Templates {

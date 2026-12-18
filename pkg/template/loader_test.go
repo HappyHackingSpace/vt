@@ -226,7 +226,7 @@ func TestLoadRepo_WithPlaybooks(t *testing.T) {
 // names the way out, and not an empty list.
 func TestLoadRepo_Empty(t *testing.T) {
 	_, _, err := LoadRepo(t.Context(), t.TempDir())
-	assert.ErrorContains(t, err, "vt template --update")
+	assert.ErrorContains(t, err, "vt template update")
 }
 
 // TestLoadRepo_WarnsAboutPlaybookWithMissingTemplate checks that the warning

@@ -10,7 +10,7 @@ import (
 	"github.com/spf13/cobra"
 )
 
-// newTemplateCommand creates the template command.
+// newTemplateCommand creates the template command with its subcommands.
 func (c *CLI) newTemplateCommand() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:     "template",
@@ -19,11 +19,10 @@ func (c *CLI) newTemplateCommand() *cobra.Command {
 		Short:   "Update or list the templates on this machine",
 		Long: `Update or list the templates on this machine.
 
-An update keeps your own files. It stops, and changes nothing, when it would replace one of them or when the download
-fails. To search the templates use "vt list".`,
-		Example: `  vt template --update
-  vt template --list --filter wordpress
-  vt template --schema > index.schema.json   # for editors and CI`,
+To search the templates use "vt list".`,
+		Example: `  vt template update
+  vt template schema > index.schema.json   # for editors and CI
+  vt template --list --filter wordpress`,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			list, err := cmd.Flags().GetBool("list")
 			if err != nil {
@@ -45,12 +44,7 @@ fails. To search the templates use "vt list".`,
 				return err
 			}
 			if schema {
-				data, err := tmpl.Schema()
-				if err != nil {
-					return err
-				}
-				_, err = fmt.Fprintln(cmd.OutOrStdout(), string(data))
-				return err
+				return printSchema(cmd)
 			}
 
 			if !list && !update {
@@ -70,12 +64,54 @@ fails. To search the templates use "vt list".`,
 	}
 
 	cmd.Flags().BoolP("list", "l", false, "List available templates")
-	cmd.Flags().BoolP("update", "u", false, "Download the newest templates")
+	cmd.Flags().BoolP("update", "u", false, "Download the newest templates, the same as \"vt template update\"")
 	cmd.Flags().StringP("filter", "f", "", "Filter templates by a part of the ID, name or a tag (only works with --list)")
-	cmd.Flags().Bool("schema", false, "Print the JSON Schema of a template file (index.yaml)")
+	cmd.Flags().Bool("schema", false, "Print the JSON Schema of a template file (index.yaml), the same as \"vt template schema\"")
 	cmd.MarkFlagsMutuallyExclusive("list", "update", "schema")
 
+	cmd.AddCommand(c.newTemplateUpdateCommand())
+	cmd.AddCommand(newTemplateSchemaCommand())
 	return cmd
+}
+
+// newTemplateUpdateCommand creates the template update subcommand.
+func (c *CLI) newTemplateUpdateCommand() *cobra.Command {
+	return &cobra.Command{
+		Use:   "update",
+		Args:  cobra.NoArgs,
+		Short: "Download the newest templates",
+		Long: `Download the newest templates.
+
+An update keeps your own files. It stops, and changes nothing, when it would replace one of them or when the download
+fails. An update that was interrupted is undone by the next one.`,
+		Example: `  vt template update`,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			return c.updateTemplates(cmd.Context())
+		},
+	}
+}
+
+// newTemplateSchemaCommand creates the template schema subcommand.
+func newTemplateSchemaCommand() *cobra.Command {
+	return &cobra.Command{
+		Use:     "schema",
+		Args:    cobra.NoArgs,
+		Short:   "Print the JSON Schema of a template file (index.yaml)",
+		Example: `  vt template schema > index.schema.json   # for editors and CI`,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			return printSchema(cmd)
+		},
+	}
+}
+
+// printSchema writes the JSON Schema of a template file to stdout.
+func printSchema(cmd *cobra.Command) error {
+	data, err := tmpl.Schema()
+	if err != nil {
+		return err
+	}
+	_, err = fmt.Fprintln(cmd.OutOrStdout(), string(data))
+	return err
 }
 
 // requireTemplateFlags rejects flags that do not work together before the command
