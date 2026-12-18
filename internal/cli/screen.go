@@ -174,6 +174,8 @@ type screenData struct {
 	start func(args []string, messages chan<- jobMsg)
 	// logo is drawn above the list when the terminal has room for it.
 	logo []string
+	// notice is what the screen says when it opens, until the next key.
+	notice string
 }
 
 // job is a start or a stop that runs in the background.
@@ -292,7 +294,7 @@ func newScreen(data screenData, first page, style ui.Style) screen {
 	detail := viewport.New()
 	detail.SoftWrap = true
 
-	s := screen{data: data, style: style, page: first, search: search, list: l, detail: detail, jobs: map[string]*job{}}
+	s := screen{data: data, style: style, page: first, search: search, list: l, detail: detail, jobs: map[string]*job{}, notice: data.notice}
 	s.fill("")
 	return s
 }
