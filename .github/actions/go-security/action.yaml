@@ -15,7 +15,7 @@ runs:
   using: composite
   steps:
     - name: Run trufflehog
-      uses: trufflesecurity/trufflehog@main
+      uses: trufflesecurity/trufflehog@1b6c76a75e7c73c7b84fab503cc15fe4d3b1a821  # v3.100.2
       with:
         path: ./
         base: ${{ inputs.trufflehog-base }}
