@@ -30,8 +30,16 @@ jobs:
             exit 1
           fi
 
+          # The notes start with the codename. A link in its CODENAMES line
+          # says where the name comes from.
+          LINK=$(awk -v tag="${GITHUB_REF_NAME}" '$1 == tag { for (i = 3; i <= NF; i++) if ($i ~ /^https:\/\//) { print $i; exit } }' CODENAMES)
+          NOTES="Codename: ${NAME}"
+          if [ -n "${LINK}" ]; then
+            NOTES="Codename: [${NAME}](${LINK})"
+          fi
+
           if ! gh release view "${GITHUB_REF_NAME}" > /dev/null 2>&1; then
-            gh release create "${GITHUB_REF_NAME}" --title "${GITHUB_REF_NAME} \"${NAME}\"" --generate-notes
+            gh release create "${GITHUB_REF_NAME}" --title "${GITHUB_REF_NAME} \"${NAME}\"" --notes "${NOTES}" --generate-notes
           fi
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
