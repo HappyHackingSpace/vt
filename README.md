@@ -40,7 +40,7 @@ vt logs --id vt-juice-shop     # read its last log lines
 vt stop --id vt-juice-shop     # remove it and its data
 ```
 
-The first run downloads the [templates](https://github.com/HappyHackingSpace/vt-templates) to `~/.local/share/vt/templates`, or to `$XDG_DATA_HOME/vt/templates` when that variable is set. An install that has `~/vt-templates` keeps it. `vt logs` and `vt inspect` without `--id` list the deployments and print the next command to type. Ports listen on `127.0.0.1` only. A lab that can reach your host, for example with a privileged container, starts with a warning.
+The first run downloads the [templates](https://github.com/HappyHackingSpace/vt-templates) to `~/.local/share/vt/templates`, or to `$XDG_DATA_HOME/vt/templates` when that variable is set. An install that has `~/vt-templates` keeps it. `vt logs` and `vt inspect` without `--id` list the deployments and print the next command to type. Ports listen on `127.0.0.1` only. A lab that can reach your host, for example with a privileged container, starts with a warning. Once a day `vt list` and `vt start` check for a new vt release and new labs, and print a notice on stderr. Set `VT_NO_UPDATE_NOTIFIER=1` to turn the check off. The check does not run in CI or when stderr is not a terminal.
 
 ## Documentation
 

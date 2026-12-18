@@ -11,9 +11,10 @@ import (
 // newListCommand creates the list command.
 func (c *CLI) newListCommand() *cobra.Command {
 	cmd := &cobra.Command{
-		Use:   "list",
-		Args:  cobra.NoArgs,
-		Short: "List available templates",
+		Use:         "list",
+		Args:        cobra.NoArgs,
+		Annotations: map[string]string{notifyAnnotation: "true"},
+		Short:       "List available templates",
 		Long: `List available templates.
 
 On a terminal the list opens as a screen, see "vt ui --help". Output that goes to a pipe or a file is a plain table,

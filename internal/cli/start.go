@@ -17,10 +17,11 @@ import (
 // newStartCommand creates the start command.
 func (c *CLI) newStartCommand() *cobra.Command {
 	cmd := &cobra.Command{
-		Use:     "start [ID]",
-		Args:    cobra.MaximumNArgs(1),
-		PreRunE: requireTarget,
-		Short:   "Start vulnerable environments by template ID or tags",
+		Use:         "start [ID]",
+		Args:        cobra.MaximumNArgs(1),
+		PreRunE:     requireTarget,
+		Annotations: map[string]string{notifyAnnotation: "true"},
+		Short:       "Start vulnerable environments by template ID or tags",
 		Example: `  vt start vt-juice-shop
   vt start --id vt-juice-shop          # the same
   vt start --tags sqli,xss             # more than one match: only lists them

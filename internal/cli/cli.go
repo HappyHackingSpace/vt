@@ -37,6 +37,8 @@ var printBanner = banner.Print
 type CLI struct {
 	app     *app.App
 	rootCmd *cobra.Command
+	// notice gets the update notice of the running command, see startNotice.
+	notice <-chan string
 }
 
 // New creates a new CLI instance with the given application context.
@@ -73,7 +75,17 @@ Documentation: https://github.com/HappyHackingSpace/vt/wiki`,
 			logger.SetGlobal(logger.NewWithLevel(level))
 			// The arguments are valid here: an error from now on is not a usage error.
 			cmd.SilenceUsage = true
+			c.notice = c.startNotice(cmd.Context(), cmd.Annotations)
 			return nil
+		},
+		// The notice comes after the output and only when the command succeeds.
+		PersistentPostRun: func(*cobra.Command, []string) {
+			if c.notice == nil {
+				return
+			}
+			if notice := <-c.notice; notice != "" {
+				fmt.Fprintln(os.Stderr, notice)
+			}
 		},
 		SilenceErrors: true,
 		// Run prints the usage: cobra would not fit it to the terminal.
