@@ -2,6 +2,9 @@ package template
 
 import (
 	"context"
+	"errors"
+	"io/fs"
+	"maps"
 	"net"
 	"net/url"
 	"os"
@@ -12,6 +15,7 @@ import (
 	"github.com/go-git/go-git/v5"
 	"github.com/go-git/go-git/v5/config"
 	"github.com/go-git/go-git/v5/plumbing"
+	"github.com/go-git/go-git/v5/plumbing/format/index"
 	"github.com/go-git/go-git/v5/plumbing/object"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -198,4 +202,189 @@ func TestCloneTemplatesRepo(t *testing.T) {
 	assert.Error(t, cloneTemplatesRepo(t.Context(), filepath.Join(home, "no-upstream"), failed))
 	assert.NoDirExists(t, failed)
 	assert.NoDirExists(t, failed+".partial")
+}
+
+// labFiles returns the files of a small template.
+func labFiles(id, name string) map[string]string {
+	return map[string]string{
+		"labs/" + id + "/index.yaml":          "id: " + id + "\ninfo: {name: " + name + "}\n",
+		"labs/" + id + "/docker-compose.yaml": "services: {}\n",
+	}
+}
+
+// merge returns the files of all sets. A later set wins.
+func merge(sets ...map[string]string) map[string]string {
+	files := map[string]string{}
+	for _, set := range sets {
+		maps.Copy(files, set)
+	}
+	return files
+}
+
+// publish makes files the whole content of the repository at dir and commits
+// it. An empty repository is created first.
+func publish(t *testing.T, dir string, files map[string]string) plumbing.Hash {
+	t.Helper()
+	repo, err := git.PlainOpen(dir)
+	if errors.Is(err, git.ErrRepositoryNotExists) {
+		repo, err = git.PlainInit(dir, false)
+	}
+	require.NoError(t, err)
+
+	entries, err := os.ReadDir(dir)
+	require.NoError(t, err)
+	for _, entry := range entries {
+		if entry.Name() != ".git" {
+			require.NoError(t, os.RemoveAll(filepath.Join(dir, entry.Name())))
+		}
+	}
+	for name, content := range files {
+		writeFile(t, dir, name, content)
+	}
+	worktree, err := repo.Worktree()
+	require.NoError(t, err)
+	require.NoError(t, repo.Storer.SetIndex(&index.Index{Version: 2}))
+	for name := range files { // also the files that .gitignore names
+		_, err = worktree.Add(name)
+		require.NoError(t, err)
+	}
+	hash, err := worktree.Commit("c", &git.CommitOptions{
+		Author: &object.Signature{Name: "t", Email: "t@example.com", When: time.Now()},
+	})
+	require.NoError(t, err)
+	return hash
+}
+
+func writeFile(t *testing.T, dir, name, content string) {
+	t.Helper()
+	path := filepath.Join(dir, filepath.FromSlash(name))
+	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o750))
+	require.NoError(t, os.WriteFile(path, []byte(content), 0o600))
+}
+
+// filesIn returns the content of every file below dir except the git data.
+func filesIn(t *testing.T, dir string) map[string]string {
+	t.Helper()
+	files := map[string]string{}
+	root := os.DirFS(dir)
+	require.NoError(t, fs.WalkDir(root, ".", func(name string, entry fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if entry.Name() == ".git" {
+			return fs.SkipDir
+		}
+		if entry.IsDir() {
+			return nil
+		}
+		content, err := fs.ReadFile(root, name)
+		files[name] = string(content)
+		return err
+	}))
+	return files
+}
+
+// cloneOf returns a clone of an upstream that holds before, as vt makes it.
+func cloneOf(t *testing.T, before map[string]string) (upstream, clone string) {
+	t.Helper()
+	upstream = t.TempDir()
+	publish(t, upstream, before)
+	clone = filepath.Join(t.TempDir(), "vt-templates")
+	require.NoError(t, cloneTemplatesRepo(t.Context(), upstream, clone))
+	return upstream, clone
+}
+
+func headOf(t *testing.T, dir string) plumbing.Hash {
+	t.Helper()
+	repo, err := git.PlainOpen(dir)
+	require.NoError(t, err)
+	head, err := repo.Head()
+	require.NoError(t, err)
+	return head.Hash()
+}
+
+// TestSyncTemplatesKeepsUntrackedFiles checks that an update stops before it
+// replaces a file that is not in the repository, and that it then changes nothing.
+func TestSyncTemplatesKeepsUntrackedFiles(t *testing.T) {
+	before := merge(labFiles("vt-a", "A"), map[string]string{".gitignore": "*.env\n", "labs/flat": "1"})
+	after := merge(before, labFiles("vt-a", "Changed"), labFiles("vt-new", "New"), map[string]string{"labs/vt-a/my.env": "theirs"})
+
+	for name, tt := range map[string]struct {
+		mine  map[string]string // the local files
+		after map[string]string
+		want  string // the path in the error, or "" when the update works
+	}{
+		"same path":            {map[string]string{"labs/vt-new/index.yaml": "mine"}, after, "labs/vt-new/index.yaml"},
+		"ignored file":         {map[string]string{"labs/vt-a/my.env": "mine"}, after, "labs/vt-a/my.env"},
+		"file for a directory": {map[string]string{"labs/vt-new": "mine"}, after, "labs/vt-new"},
+		"directory for a file": {map[string]string{"labs/vt-b/x/notes": "mine"}, merge(before, map[string]string{"labs/vt-b": "file"}), "labs/vt-b/x/notes"},
+		"same content":         {map[string]string{"labs/vt-new/index.yaml": after["labs/vt-new/index.yaml"]}, after, ""},
+		"other path":           {map[string]string{"labs/mine/index.yaml": "mine", "labs/vt-new/notes": "mine"}, after, ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			upstream, clone := cloneOf(t, before)
+			publish(t, upstream, tt.after)
+			for file, content := range tt.mine {
+				writeFile(t, clone, file, content)
+			}
+			files, head := filesIn(t, clone), headOf(t, clone)
+
+			for range 2 { // the second update gives the same answer
+				err := SyncTemplates(t.Context(), clone)
+				if tt.want == "" {
+					require.NoError(t, err)
+					assert.Equal(t, merge(tt.after, tt.mine), filesIn(t, clone))
+					continue
+				}
+				assert.ErrorContains(t, err, filepath.Join(clone, filepath.FromSlash(tt.want))+" is not part of")
+				assert.Equal(t, files, filesIn(t, clone))
+				assert.Equal(t, head, headOf(t, clone))
+			}
+		})
+	}
+}
+
+// TestSyncTemplatesReplacesItsOwnPaths checks that a directory and a file can
+// take the place of each other when both are from the repository.
+func TestSyncTemplatesReplacesItsOwnPaths(t *testing.T) {
+	asFile := merge(labFiles("vt-a", "A"), map[string]string{"labs/x": "file"})
+	asDirectory := merge(labFiles("vt-a", "A"), map[string]string{"labs/x/y/z": "deep", "labs/x/w": "flat"})
+	upstream, clone := cloneOf(t, asFile)
+	for _, files := range []map[string]string{asDirectory, asFile} {
+		publish(t, upstream, files)
+		require.NoError(t, SyncTemplates(t.Context(), clone))
+		assert.Equal(t, files, filesIn(t, clone))
+	}
+}
+
+// TestSyncTemplatesKeepsFilesWithoutIndex covers a clone whose index is gone:
+// git then calls every file untracked, and an edit does not show as a change.
+func TestSyncTemplatesKeepsFilesWithoutIndex(t *testing.T) {
+	for _, edited := range []bool{false, true} {
+		t.Run(map[bool]string{false: "no edit", true: "edit"}[edited], func(t *testing.T) {
+			upstream, clone := cloneOf(t, merge(labFiles("vt-a", "A"), labFiles("vt-b", "B")))
+			after := merge(labFiles("vt-a", "Changed"), labFiles("vt-b", "B"))
+			publish(t, upstream, after)
+			require.NoError(t, os.Remove(filepath.Join(clone, ".git", "index")))
+			if !edited {
+				require.NoError(t, SyncTemplates(t.Context(), clone))
+				assert.Equal(t, after, filesIn(t, clone))
+				return
+			}
+			writeFile(t, clone, "labs/vt-b/index.yaml", "mine")
+			files := filesIn(t, clone)
+			assert.Error(t, SyncTemplates(t.Context(), clone))
+			assert.Equal(t, files, filesIn(t, clone))
+		})
+	}
+}
+
+// TestSyncTemplatesKeepsTemplates checks that an upstream without any template,
+// such as a wrong origin, does not remove the templates on this machine.
+func TestSyncTemplatesKeepsTemplates(t *testing.T) {
+	upstream, clone := cloneOf(t, labFiles("vt-a", "A"))
+	publish(t, upstream, map[string]string{"README.md": "moved"})
+
+	assert.ErrorContains(t, SyncTemplates(t.Context(), clone), "has no template")
+	assert.Equal(t, labFiles("vt-a", "A"), filesIn(t, clone))
 }
