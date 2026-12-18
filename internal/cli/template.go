@@ -4,7 +4,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
+	"os"
+	"reflect"
+	"slices"
+	"strings"
 
+	"github.com/happyhackingspace/vt/internal/ui"
 	tmpl "github.com/happyhackingspace/vt/pkg/template"
 	"github.com/rs/zerolog/log"
 	"github.com/spf13/cobra"
@@ -52,7 +58,7 @@ To search the templates use "vt list".`,
 			}
 
 			if update {
-				return c.updateTemplates(cmd.Context())
+				return c.runUpdate(cmd.Context())
 			}
 
 			if err := c.app.LoadTemplates(cmd.Context()); err != nil {
@@ -86,7 +92,7 @@ An update keeps your own files. It stops, and changes nothing, when it would rep
 fails. An update that was interrupted is undone by the next one.`,
 		Example: `  vt template update`,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			return c.updateTemplates(cmd.Context())
+			return c.runUpdate(cmd.Context())
 		},
 	}
 }
@@ -131,6 +137,75 @@ func requireTemplateFlags(cmd *cobra.Command, _ []string) error {
 	}
 	cmd.SilenceUsage = true
 	return nil
+}
+
+// runUpdate updates the templates and prints what the update changed.
+func (c *CLI) runUpdate(ctx context.Context) error {
+	before, _, err := tmpl.LoadRepo(ctx, c.app.Config.TemplatesPath)
+	if err != nil {
+		before = nil // the first download has no templates to compare with
+	}
+	if err := c.updateTemplates(ctx); err != nil {
+		return err
+	}
+	fmt.Print(updated(ui.NewStyle(os.Stdout), before, c.app.Templates))
+	return nil
+}
+
+// listedChanges is how many new or removed templates an update names.
+const listedChanges = 10
+
+// updated returns what an update prints: how many templates there are now, and
+// which ones are new, changed or removed since before.
+func updated(style ui.Style, before, after map[string]tmpl.Template) string {
+	var added, removed []string
+	changed := 0
+	for _, id := range slices.Sorted(maps.Keys(after)) {
+		switch old, ok := before[id]; {
+		case !ok:
+			added = append(added, id)
+		case !reflect.DeepEqual(old, after[id]):
+			changed++
+		}
+	}
+	for _, id := range slices.Sorted(maps.Keys(before)) {
+		if _, ok := after[id]; !ok {
+			removed = append(removed, id)
+		}
+	}
+
+	count := fmt.Sprintf("%d templates", len(after))
+	if len(after) == 1 {
+		count = "1 template"
+	}
+	var out strings.Builder
+	switch {
+	case len(before) == 0:
+		fmt.Fprintf(&out, "\n  %s %s downloaded\n", style.Good("✓"), style.Heading(count))
+	case len(added)+len(removed)+changed == 0:
+		fmt.Fprintf(&out, "\n  %s %s, nothing changed\n", style.Good("✓"), style.Heading(count))
+	default:
+		fmt.Fprintf(&out, "\n  %s %s  %s\n", style.Good("✓"), style.Heading(count),
+			style.Faint(fmt.Sprintf("%d new, %d changed, %d removed", len(added), changed, len(removed))))
+	}
+	if len(before) > 0 {
+		list := func(ids []string, mark func(string) string, name func(id string) string) {
+			if len(ids) == 0 {
+				return
+			}
+			out.WriteString("\n")
+			for _, id := range ids[:min(len(ids), listedChanges)] {
+				fmt.Fprintf(&out, "  %s\n", strings.TrimRight(mark(id)+"  "+style.Faint(name(id)), " "))
+			}
+			if more := len(ids) - listedChanges; more > 0 {
+				fmt.Fprintf(&out, "  %s\n", style.Faint(fmt.Sprintf("and %d more", more)))
+			}
+		}
+		list(added, func(id string) string { return style.Good("+ " + id) }, func(id string) string { return after[id].Info.Name })
+		list(removed, func(id string) string { return style.Bad("- " + id) }, func(id string) string { return before[id].Info.Name })
+	}
+	fmt.Fprintf(&out, "\n  %s\n\n", style.Faint("To find a lab, run: vt list"))
+	return out.String()
 }
 
 // updateTemplates downloads the newest templates and loads them.

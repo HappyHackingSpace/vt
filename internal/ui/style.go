@@ -4,6 +4,7 @@ package ui
 import (
 	"io"
 	"os"
+	"strings"
 
 	"github.com/fatih/color"
 	"github.com/happyhackingspace/vt/internal/logger"
@@ -78,6 +79,16 @@ func (s Style) Status(status string) string {
 	return s.StatusSymbol(status, " "+status)
 }
 
+// Address styles a published address such as "127.0.0.1:32768 -> 80/tcp (web)":
+// the part to copy stands out.
+func (s Style) Address(address string) string {
+	host, rest, found := strings.Cut(address, " ")
+	if !found {
+		return s.Name(host)
+	}
+	return s.Name(host) + " " + s.Faint(rest)
+}
+
 // StatusSymbol returns the symbol of a deployment status followed by text.
 func (s Style) StatusSymbol(status, text string) string {
 	switch status {
@@ -85,6 +96,10 @@ func (s Style) StatusSymbol(status, text string) string {
 		return s.Good("●" + text)
 	case "degraded":
 		return s.Warn("◐" + text)
+	case "unknown":
+		return s.Warn("?" + text)
+	case "stopped": // no deployment, which is not a failure
+		return s.Faint("○" + text)
 	default:
 		return s.Bad("○" + text)
 	}
