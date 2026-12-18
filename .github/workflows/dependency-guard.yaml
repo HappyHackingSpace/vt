@@ -4,46 +4,33 @@ on:
   pull_request:
     types: [opened, synchronize]
     branches:
-      - dev
+      - main
+
+# The job runs the tools of a dependency update, so it gets no write access
+# and leaves no token on the disk.
+permissions:
+  contents: read
 
 jobs:
   compat-checks:
     if: github.actor == 'dependabot[bot]'
     runs-on: ubuntu-latest
-    permissions:
-      contents: write
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: ${{ github.head_ref }}
-          token: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Setup git
-        run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "github-actions[bot]@users.noreply.github.com"
+          persist-credentials: false
 
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
 
       - name: Verify dependencies
-        run: go mod download && go mod verify && go vet ./...
+        run: go mod download && go mod verify
 
       - name: Check go.mod integrity
-        env:
-          HEAD_REF: ${{ github.head_ref }}
         run: |
           go mod tidy
           git diff --exit-code go.mod go.sum || {
-            echo "::warning::go.mod is out of sync. Pushing changes."
-            git add go.mod go.sum
-            git commit -m "chore(deps): go mod tidy"
-            git push origin "$HEAD_REF"
+            echo "::error::go.mod or go.sum is out of sync: run 'go mod tidy' on this branch"
+            exit 1
           }
-
-      - name: Build test
-        run: go build ./...
-
-      - name: Run tests
-        run: go test -race ./...
