@@ -131,7 +131,7 @@ func TestStdoutHoldsOnlyData(t *testing.T) {
 		root.SetArgs([]string{"inspect", "--id", "vt-a"})
 		assert.NoError(t, root.Execute())
 	})
-	assert.True(t, strings.HasPrefix(out, "  ID         vt-a\n"), out)
+	assert.True(t, strings.HasPrefix(out, "  Status     stopped\n  ID         vt-a\n"), out)
 	assert.NotContains(t, out, "\x1b")
 }
 

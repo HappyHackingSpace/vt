@@ -657,15 +657,21 @@ func templateItem(t tmpl.Template, deployment *provider.ListDeployment) item {
 	}
 	if deployment != nil {
 		i.search += searchField("status", deployment.Status) + searchField("health", deployment.Health)
-		i.fields = append([][2]string{
-			{"Status", deployment.Status},
-			{"Health", deployment.Health},
-			{"Created", age(deployment.CreatedAt, time.Now())},
-			{"Address", strings.Join(deployment.Addresses, "\n")},
-		}, i.fields...)
+		i.fields = append(deploymentFields(*deployment), i.fields...)
 	}
 	i.search = strings.ToLower(i.search)
 	return i
+}
+
+// deploymentFields returns what the details of a template say about its
+// deployment, in the order that the details show.
+func deploymentFields(deployment provider.ListDeployment) [][2]string {
+	return [][2]string{
+		{"Status", deployment.Status},
+		{"Health", deployment.Health},
+		{"Created", age(deployment.CreatedAt, time.Now())},
+		{"Address", strings.Join(deployment.Addresses, "\n")},
+	}
 }
 
 // searchField lets the search find a value alone and as "name:value". A field

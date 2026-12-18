@@ -33,10 +33,104 @@ func TestInspect(t *testing.T) {
 	out, err = run(t, &fakeProvider{}, "inspect --id vt-pb-1")
 	require.NoError(t, err)
 	assert.Contains(t, out, "vt-missing", "the templates of the playbook")
+	assert.NotContains(t, out, "Status", "a playbook has no status")
 
 	out, err = run(t, &fakeProvider{}, "inspect --id vt-b")
 	assert.ErrorContains(t, err, "'vt-b' not found")
 	assert.Empty(t, out)
+}
+
+// TestInspectShowsStatus checks that inspect says whether the lab runs, in the
+// words of "vt ps", and that it still shows the template when Docker is down.
+func TestInspectShowsStatus(t *testing.T) {
+	address := "127.0.0.1:8080 -> 80/tcp (web)"
+	inspect := func(fake *fakeProvider) (stdout, logs string) {
+		logs = capture(t, &os.Stderr, func() {
+			var err error
+			stdout, err = run(t, fake, "inspect --id vt-a")
+			require.NoError(t, err)
+		})
+		return stdout, logs
+	}
+	status := func(out string) []string { return strings.Fields(strings.Split(out, "\n")[0]) }
+
+	out, _ := inspect(&fakeProvider{deployments: []provider.ListDeployment{
+		{TemplateID: "vt-other", Status: "exited"},
+		{TemplateID: "vt-a", Status: "running", Health: "healthy", Addresses: []string{address}},
+	}})
+	assert.Equal(t, []string{"Status", "running"}, status(out))
+	assert.Contains(t, out, "healthy")
+	assert.Contains(t, out, address)
+	assert.Less(t, strings.Index(out, address), strings.Index(out, "ID "), "the status comes before the template")
+
+	out, _ = inspect(&fakeProvider{deployments: deployed("exited", "vt-a")})
+	assert.Equal(t, []string{"Status", "exited"}, status(out))
+
+	out, logs := inspect(&fakeProvider{deployments: deployed("running", "vt-other")})
+	assert.Equal(t, []string{"Status", "stopped"}, status(out))
+	assert.NotContains(t, out, "Health")
+	assert.NotContains(t, logs, "status")
+
+	out, logs = inspect(&fakeProvider{listErr: errors.New("daemon is down")})
+	assert.Equal(t, []string{"Status", "unknown"}, status(out))
+	assert.Contains(t, out, "docker-compose", "the template is still there")
+	assert.Contains(t, logs, "daemon is down")
+	assert.NotContains(t, out, "daemon is down")
+}
+
+// TestWithoutIDListsDeployments checks that logs and inspect without --id print
+// the table of "vt ps" and say on stderr which command to type next.
+func TestWithoutIDListsDeployments(t *testing.T) {
+	bare := func(fake provider.Provider, command string) (stdout, logs string, err error) {
+		c := newCLI(t, &fakeProvider{})
+		c.app.Providers[fake.Name()] = fake
+		c.rootCmd.SetArgs(strings.Fields(command))
+		logs = capture(t, &os.Stderr, func() {
+			stdout = captureStdout(t, func() { err = c.rootCmd.Execute() })
+		})
+		return stdout, logs, err
+	}
+	down := errors.New("daemon is down")
+
+	for command, hint := range map[string]string{
+		"logs":    "to read the logs of a lab, run: vt logs --id vt-a",
+		"inspect": "to see the details of a lab, run: vt inspect --id vt-a",
+	} {
+		fake := &loggingProvider{fakeProvider: fakeProvider{deployments: []provider.ListDeployment{
+			{TemplateID: "vt-a", Status: "exited", ProviderName: "docker-compose"},
+			{TemplateID: "vt-b", Status: "running", ProviderName: "docker-compose"},
+		}}}
+		out, logs, err := bare(fake, command)
+		require.NoError(t, err, command)
+		lines := strings.Split(strings.TrimSpace(out), "\n")
+		require.Len(t, lines, 3, out)
+		assert.Equal(t, "TEMPLATE", strings.Fields(lines[0])[0], command)
+		assert.Equal(t, []string{"vt-a", "exited"}, strings.Fields(lines[1])[:2], command)
+		assert.Equal(t, []string{"vt-b", "running"}, strings.Fields(lines[2])[:2], command)
+		assert.Contains(t, logs, hint)
+		assert.NotContains(t, out, "run:", "the hint is not data")
+		assert.Empty(t, fake.id, "no log was read")
+
+		out, logs, err = bare(&fakeProvider{}, command)
+		require.NoError(t, err, command)
+		assert.Empty(t, out, command)
+		assert.Contains(t, logs, "there is no deployment", command)
+		assert.Contains(t, logs, "vt list", command)
+
+		out, _, err = bare(&fakeProvider{listErr: down}, command)
+		assert.ErrorIs(t, err, down, command)
+		assert.Empty(t, out, command)
+
+		// An unset variable in a script must not look like a success.
+		for _, empty := range []string{"=", "=\t"} {
+			out, _, err = bare(fake, command+" --id"+empty)
+			assert.ErrorContains(t, err, "--id is empty", command)
+			assert.Empty(t, out, command)
+		}
+	}
+
+	_, _, err := bare(&fakeProvider{}, "logs --lines 0")
+	assert.ErrorContains(t, err, "--lines must be 1 or more")
 }
 
 // TestPlaybookRunAndStop covers a playbook whose templates all exist.
