@@ -21,6 +21,17 @@ func completeFlag(cmd *cobra.Command, flag string, complete func(cmd *cobra.Comm
 	}
 }
 
+// completeIDArg sets the function that gives the shell the values of the ID
+// argument, for a command that takes its ID with idArg.
+func completeIDArg(cmd *cobra.Command, complete func(cmd *cobra.Command, toComplete string) []cobra.Completion) {
+	cmd.ValidArgsFunction = func(cmd *cobra.Command, args []string, toComplete string) ([]cobra.Completion, cobra.ShellCompDirective) {
+		if len(args) > 0 || cmd.Flags().Changed("id") {
+			return nil, cobra.ShellCompDirectiveNoFileComp
+		}
+		return complete(cmd, toComplete), cobra.ShellCompDirectiveNoFileComp
+	}
+}
+
 // loadLocal loads the templates if they are on the disk, for callers that must
 // not clone the templates repository, such as the Tab key.
 func (c *CLI) loadLocal(cmd *cobra.Command) bool {

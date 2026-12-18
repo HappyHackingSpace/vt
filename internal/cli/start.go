@@ -17,11 +17,12 @@ import (
 // newStartCommand creates the start command.
 func (c *CLI) newStartCommand() *cobra.Command {
 	cmd := &cobra.Command{
-		Use:     "start",
-		Args:    cobra.NoArgs,
+		Use:     "start [ID]",
+		Args:    cobra.MaximumNArgs(1),
 		PreRunE: requireTarget,
 		Short:   "Start vulnerable environments by template ID or tags",
-		Example: `  vt start --id vt-juice-shop
+		Example: `  vt start vt-juice-shop
+  vt start --id vt-juice-shop          # the same
   vt start --tags sqli,xss             # more than one match: only lists them
   vt start --tags sqli,xss --dry-run   # lists them and starts nothing
   vt start --tags sqli,xss --yes       # starts all of them`,
@@ -78,6 +79,7 @@ func (c *CLI) newStartCommand() *cobra.Command {
 
 	addTargetFlags(cmd)
 	completeFlag(cmd, "id", c.completeTemplateID)
+	completeIDArg(cmd, c.completeTemplateID)
 	completeFlag(cmd, "tags", c.completeTags)
 	completeFlag(cmd, "provider", c.completeProvider)
 

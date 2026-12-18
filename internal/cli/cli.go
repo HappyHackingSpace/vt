@@ -58,9 +58,9 @@ func (c *CLI) setupCommands() {
 
 Documentation: https://github.com/HappyHackingSpace/vt/wiki`,
 		Example: `  vt list                        # find a target
-  vt start --id vt-juice-shop    # start it and print its address
+  vt start vt-juice-shop         # start it and print its address
   vt ps                          # see what runs and where it listens
-  vt stop --id vt-juice-shop     # remove it and its data`,
+  vt stop vt-juice-shop          # remove it and its data`,
 		Version: banner.AppVersion,
 		PersistentPreRunE: func(cmd *cobra.Command, _ []string) error {
 			level, err := cmd.Flags().GetString("verbosity")
@@ -146,9 +146,27 @@ func requireID(cmd *cobra.Command, _ []string) error {
 	return nil
 }
 
-// optionalID is requireID for a command that also runs without --id: only an
-// --id that the user wrote must have a value.
+// idArg makes the one argument of a command its --id, so that
+// "vt start vt-juice-shop" is "vt start --id vt-juice-shop". The command must
+// accept the argument with cobra.MaximumNArgs(1) and call idArg before it
+// reads --id.
+func idArg(cmd *cobra.Command, args []string) error {
+	if len(args) == 0 {
+		return nil
+	}
+	if cmd.Flags().Changed("id") {
+		cmd.SilenceUsage = false
+		return errors.New("the ID is given twice: as an argument and with --id")
+	}
+	return cmd.Flags().Set("id", args[0])
+}
+
+// optionalID is requireID for a command that also runs without an ID: only an
+// ID that the user wrote, as the argument or with --id, must have a value.
 func optionalID(cmd *cobra.Command, args []string) error {
+	if err := idArg(cmd, args); err != nil {
+		return err
+	}
 	if !cmd.Flags().Changed("id") {
 		return nil
 	}

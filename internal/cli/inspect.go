@@ -16,9 +16,9 @@ import (
 
 func (c *CLI) newInspectCommand() *cobra.Command {
 	cmd := &cobra.Command{
-		Use:     "inspect",
+		Use:     "inspect [ID]",
 		Aliases: []string{"info"},
-		Args:    cobra.NoArgs,
+		Args:    cobra.MaximumNArgs(1),
 		PreRunE: optionalID,
 		Short:   "Show the details and the status of a template or playbook",
 		Long: `Show the details of a template or playbook.
@@ -27,8 +27,9 @@ The details of a template start with its status: the status that "vt ps"
 shows, "stopped" when the template has no deployment, or "unknown" when
 Docker does not answer. A playbook has no status.
 
-Without --id, inspect lists the deployments.`,
-		Example: `  vt inspect --id vt-juice-shop
+Without an ID, inspect lists the deployments.`,
+		Example: `  vt inspect vt-juice-shop
+  vt inspect --id vt-juice-shop    # the same
   vt inspect --id vt-pb-0001
   vt inspect                       # list the deployments`,
 		RunE: func(cmd *cobra.Command, _ []string) error {
@@ -60,9 +61,11 @@ Without --id, inspect lists the deployments.`,
 		},
 	}
 	cmd.Flags().String("id", "", "Specify a template or playbook ID, list the deployments without it")
-	completeFlag(cmd, "id", func(cmd *cobra.Command, toComplete string) []cobra.Completion {
+	completeID := func(cmd *cobra.Command, toComplete string) []cobra.Completion {
 		return append(c.completeTemplateID(cmd, toComplete), c.completePlaybookID(cmd, toComplete)...)
-	})
+	}
+	completeFlag(cmd, "id", completeID)
+	completeIDArg(cmd, completeID)
 	return cmd
 }
 
