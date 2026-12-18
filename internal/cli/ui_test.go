@@ -143,23 +143,45 @@ func TestLeavingCancelsTheJobs(t *testing.T) {
 	assert.FileExists(t, done)
 }
 
-// TestScreenComesBack checks that the screen ends after print and after an
-// update that failed.
-func TestScreenComesBack(t *testing.T) {
-	for kind, want := range map[actionKind]string{actionPrint: "", actionUpdate: "is not a git repository"} {
-		fakeScreen(t, func(screen) action {
-			return action{kind: kind, item: item{id: "vt-a", fields: [][2]string{{"ID", "vt-a"}}}}
-		})
-		c := newCLI(t, &fakeProvider{})
-		var err error
-		out := captureStdout(t, func() { err = c.runScreen(t.Context(), pageTemplates, "", nil) })
-		if want == "" {
-			assert.NoError(t, err)
-			assert.Equal(t, "  ID  vt-a\n", out)
-		} else {
-			assert.ErrorContains(t, err, want)
+// TestScreenEndsAfterPrint checks that print closes the screen and writes the
+// details of the item.
+func TestScreenEndsAfterPrint(t *testing.T) {
+	fakeScreen(t, func(screen) action {
+		return action{kind: actionPrint, item: item{id: "vt-a", fields: [][2]string{{"ID", "vt-a"}}}}
+	})
+	c := newCLI(t, &fakeProvider{})
+	var err error
+	out := captureStdout(t, func() { err = c.runScreen(t.Context(), pageTemplates, "", nil) })
+	assert.NoError(t, err)
+	assert.Equal(t, "  ID  vt-a\n", out)
+}
+
+// TestScreenStaysAfterFailedUpdate checks that an update that fails does not
+// close the screen: the templates on the disk still work. The screen comes
+// back on the same page and says why the update failed.
+func TestScreenStaysAfterFailedUpdate(t *testing.T) {
+	update := func(screen) action { return action{kind: actionUpdate, page: pagePlaybooks} }
+	var notices []string
+	look := func(next action) func(s screen) action {
+		return func(s screen) action {
+			assert.Equal(t, pagePlaybooks, s.page)
+			assert.NotEmpty(t, s.data.templates, "the templates are still there")
+			notices = append(notices, s.notice)
+			return next
 		}
 	}
+	fakeScreen(t, update, look(action{kind: actionPrint, item: item{fields: [][2]string{{"ID", "vt-a"}}}}))
+	c := newCLI(t, &fakeProvider{})
+	require.NoError(t, c.app.LoadTemplates(t.Context()))
+	captureStdout(t, func() { assert.NoError(t, c.runScreen(t.Context(), pageTemplates, "", nil)) })
+	require.Len(t, notices, 1)
+	assert.Contains(t, notices[0], "update failed")
+	assert.Contains(t, notices[0], "is not a git repository")
+
+	// A canceled command still ends.
+	ctx, cancel := context.WithCancel(t.Context())
+	fakeScreen(t, func(screen) action { cancel(); return action{kind: actionUpdate} })
+	assert.Error(t, newCLI(t, &fakeProvider{}).runScreen(ctx, pageTemplates, "", nil))
 }
 
 // TestScreenReadsTheProvider checks that the screen gets the deployments and
