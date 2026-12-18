@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -51,7 +52,9 @@ func TestStartByTags(t *testing.T) {
 		"one match":          {args: []string{"sqli"}, started: []string{"vt-a"}},
 		"case and spaces":    {args: []string{" xss ,"}, started: []string{"vt-b"}},
 		"part of a tag":      {args: []string{"sql"}, err: "no template has the tag sql"},
-		"many without --yes": {args: []string{"web"}, err: "2 templates match (vt-a, vt-b): add --yes"},
+		"many without --yes": {args: []string{"web"}, err: "2 templates match: add --yes to start all of them"},
+		"dry run":            {args: []string{"web", "--dry-run"}},
+		"dry run with --yes": {args: []string{"web", "--dry-run", "--yes"}},
 		"many in ID order":   {args: []string{"xss,nosql,sqli", "--yes"}, started: []string{"vt-a", "vt-b", "vt-c"}},
 		"running is skipped": {args: []string{"web"}, deployments: deployed("running", "vt-a"), started: []string{"vt-b"}},
 		"exited is started":  {args: []string{"sqli"}, deployments: deployed("exited", "vt-a"), started: []string{"vt-a"}},
@@ -84,7 +87,8 @@ func TestStopByTags(t *testing.T) {
 		"only the deployed":  {args: []string{"web"}, deployments: deployed("running", "vt-b", "vt-c"), stopped: []string{"vt-b"}},
 		"also the exited":    {args: []string{"web"}, deployments: deployed("exited", "vt-a"), stopped: []string{"vt-a"}},
 		"nothing deployed":   {args: []string{"web"}, err: "no deployment has the tag web"},
-		"many without --yes": {args: []string{"web"}, deployments: deployed("running", "vt-b", "vt-a"), err: "2 templates match (vt-a, vt-b): add --yes"},
+		"many without --yes": {args: []string{"web"}, deployments: deployed("running", "vt-b", "vt-a"), err: "2 templates match: add --yes to stop all of them"},
+		"dry run":            {args: []string{"web", "--dry-run", "--yes"}, deployments: deployed("running", "vt-b", "vt-a")},
 		"many":               {args: []string{"web", "--yes"}, deployments: deployed("running", "vt-b", "vt-a"), stopped: []string{"vt-a", "vt-b"}},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -98,6 +102,41 @@ func TestStopByTags(t *testing.T) {
 				assert.ErrorContains(t, err, tt.err)
 			}
 			assert.Equal(t, tt.stopped, fake.stopped)
+		})
+	}
+}
+
+// TestPlan checks the table that --dry-run and a missing --yes print: every
+// selected lab with what the command does to it, and nothing starts or stops.
+func TestPlan(t *testing.T) {
+	for name, tt := range map[string]struct {
+		args []string
+		want []string
+		err  string
+	}{
+		"start by tag": {args: []string{"start", "--tags", "web", "--dry-run"}, want: []string{"vt-a  A     Lab   · already runs", "vt-b  A     Lab   + start"}},
+		"start no yes": {args: []string{"start", "--tags", "web,nosql"}, want: []string{"vt-b  A     Lab   + start", "vt-c  A     Lab   + start"}, err: "or --dry-run to only list them"},
+		"start by ID":  {args: []string{"start", "--id", "vt-c", "--dry-run"}, want: []string{"vt-c  A     Lab   + start"}},
+		"stop by tag":  {args: []string{"stop", "--tags", "web,nosql", "--dry-run"}, want: []string{"vt-a  A     Lab   - stop"}},
+		"stop by ID":   {args: []string{"stop", "--id", "vt-gone", "--dry-run"}, want: []string{"vt-gone", "- stop"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			fake := &fakeProvider{deployments: deployed("running", "vt-a")}
+			root := newTaggedRoot(t, fake)
+			var out bytes.Buffer
+			root.SetOut(&out)
+			root.SetArgs(tt.args)
+			err := root.Execute()
+			if tt.err == "" {
+				assert.NoError(t, err)
+			} else {
+				assert.ErrorContains(t, err, tt.err)
+			}
+			for _, want := range tt.want {
+				assert.Contains(t, out.String(), want)
+			}
+			assert.Empty(t, fake.started)
+			assert.Empty(t, fake.stopped)
 		})
 	}
 }

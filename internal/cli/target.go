@@ -4,9 +4,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
+	"os"
 	"strings"
 
+	"github.com/happyhackingspace/vt/internal/ui"
 	tmpl "github.com/happyhackingspace/vt/pkg/template"
+	"github.com/jedib0t/go-pretty/v6/table"
+	"github.com/jedib0t/go-pretty/v6/text"
 	"github.com/rs/zerolog/log"
 	"github.com/spf13/cobra"
 )
@@ -19,6 +24,7 @@ func addTargetFlags(cmd *cobra.Command) {
 	cmd.Flags().StringP("tags", "t", "",
 		"Select templates by comma-separated tags (exact case-insensitive match, a template matches if it has any of the tags)")
 	cmd.Flags().BoolP("yes", "y", false, "Accept --tags that match more than one template")
+	cmd.Flags().Bool("dry-run", false, "List what the command would do to each selected template, and change nothing")
 
 	cmd.MarkFlagsOneRequired("id", "tags")
 	cmd.MarkFlagsMutuallyExclusive("id", "tags")
@@ -55,15 +61,48 @@ func targetTags(cmd *cobra.Command) ([]string, error) {
 	return tags, err
 }
 
-// confirmMany returns an error that lists ids when there is more than one and
-// --yes is not set: one tag can match a hundred vulnerable labs.
-func confirmMany(cmd *cobra.Command, ids []string) error {
-	yes, err := cmd.Flags().GetBool("yes")
-	if err != nil || yes || len(ids) < 2 {
-		return err
+// planOnly prints the selected templates as a table and reports true when the
+// command must change nothing: with --dry-run, or when ids holds more than one
+// template and --yes is not set. The second case is an error, because one tag
+// can match a hundred vulnerable labs. skipped gives the reason for each
+// template of selected that is not in ids.
+func planOnly(cmd *cobra.Command, action string, ids []string, selected []tmpl.Template, skipped map[string]string) (bool, error) {
+	dryRun, err := cmd.Flags().GetBool("dry-run")
+	if err != nil {
+		return true, err
 	}
-	return fmt.Errorf("%d templates match (%s): add --yes to %s all of them",
-		len(ids), strings.Join(ids, ", "), cmd.Name())
+	yes, err := cmd.Flags().GetBool("yes")
+	if err != nil {
+		return true, err
+	}
+	unconfirmed := len(ids) > 1 && !yes
+	if !dryRun && !unconfirmed {
+		return false, nil
+	}
+	printPlan(cmd.OutOrStdout(), action, selected, skipped)
+	if dryRun {
+		dryRunNote(action, len(ids), len(selected)-len(ids))
+		return true, nil
+	}
+	return true, fmt.Errorf("%d templates match: add --yes to %s all of them, or --dry-run to only list them", len(ids), action)
+}
+
+// printPlan prints templates as a table with what the command does to each
+// one: action, or the reason in skipped.
+func printPlan(out io.Writer, action string, templates []tmpl.Template, skipped map[string]string) {
+	style := ui.NewStyle(out)
+	t := ui.NewTable(out, "ID", "Name", "Type", "Action")
+	for _, template := range templates {
+		does := style.Good("+ " + action)
+		if action == "stop" { // stop deletes the data of the lab
+			does = style.Bad("- " + action)
+		}
+		if reason := skipped[template.ID]; reason != "" {
+			does = style.Faint("· " + reason)
+		}
+		t.AppendRow(table.Row{template.ID, text.Snip(template.Info.Name, nameWidth, "…"), template.Info.Type, does})
+	}
+	t.Render()
 }
 
 // templateIDs returns the IDs of templates in the same order.
@@ -77,12 +116,17 @@ func templateIDs(templates []tmpl.Template) []string {
 
 // forEachTemplate calls run for each ID. A failure does not block the next
 // template, but the returned error names every template that failed. A canceled
-// ctx ends the loop.
+// ctx ends the loop. With more than one ID it shows the position of each
+// template and ends with a count.
 func forEachTemplate(ctx context.Context, action string, ids []string, run func(id string) error) error {
+	style := ui.NewStyle(os.Stderr)
 	var failed []string
-	for _, id := range ids {
+	for i, id := range ids {
 		if err := ctx.Err(); err != nil {
 			return err
+		}
+		if len(ids) > 1 {
+			fmt.Fprintf(os.Stderr, "\n%s %s\n", style.Heading(fmt.Sprintf("[%d/%d]", i+1, len(ids))), style.Name(id))
 		}
 		log.Info().Msgf("%s: %s", action, id)
 		if err := run(id); err != nil {
@@ -90,8 +134,34 @@ func forEachTemplate(ctx context.Context, action string, ids []string, run func(
 			failed = append(failed, id)
 		}
 	}
+	if len(ids) > 1 {
+		fmt.Fprintf(os.Stderr, "\n%s\n", bulkSummary(style, action, len(ids), failed))
+	}
 	if len(failed) > 0 {
 		return fmt.Errorf("failed templates: %s", strings.Join(failed, ", "))
 	}
 	return nil
+}
+
+// bulkSummary returns the last lines of a command that ran action on total
+// templates: how many worked and which ones failed.
+func bulkSummary(style ui.Style, action string, total int, failed []string) string {
+	summary := style.Good(fmt.Sprintf("✓ %s: %d of %d templates", action, total-len(failed), total))
+	if len(failed) > 0 {
+		summary += "\n" + style.Bad("✗ failed: "+strings.Join(failed, ", "))
+	}
+	return summary
+}
+
+// dryRunNote prints what --dry-run left out: how many templates the command
+// would change and how many it skips. The note is not a template, so it stays
+// out of stdout.
+func dryRunNote(action string, changed, skipped int) {
+	style := ui.NewStyle(os.Stderr)
+	note := fmt.Sprintf("%d to %s", changed, action)
+	if skipped > 0 {
+		note += fmt.Sprintf(", %d skipped", skipped)
+	}
+	fmt.Fprintf(os.Stderr, "%s %s\n%s\n", style.Heading("dry run:"), note,
+		style.Faint("Nothing changed. Remove --dry-run to "+action+"."))
 }
