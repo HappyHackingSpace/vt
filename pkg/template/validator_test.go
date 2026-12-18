@@ -3,6 +3,7 @@ package template
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -73,4 +74,25 @@ func TestFormatPoc(t *testing.T) {
 func TestString(t *testing.T) {
 	assert.Contains(t, validTemplate().String(), "vt-a")
 	assert.Contains(t, Playbook{ID: "vt-pb-1", Templates: []string{"vt-a"}}.String(), "vt-pb-1")
+}
+
+// FuzzProviderPathStaysInside checks the security rule of the provider path
+// for any input: a path that Validate accepts names a file in the directory of
+// its template.
+func FuzzProviderPathStaysInside(f *testing.F) {
+	for _, seed := range []string{
+		"docker-compose.yaml", "a/b.yml", "./a.json", "a/./b.yaml", "",
+		"../a.yaml", "a/../../b.yaml", "/etc/a.yaml", `..\a.yaml`, `C:\a.yaml`, "a\x00.yaml",
+	} {
+		f.Add(seed)
+	}
+	dir := filepath.Join("templates", "vt-a")
+	f.Fuzz(func(t *testing.T, path string) {
+		if (ProviderConfig{Path: path}).Validate("vt-a", DockerComposeProvider) != nil {
+			return
+		}
+		relative, err := filepath.Rel(dir, filepath.Join(dir, path))
+		require.NoError(t, err, "%q", path)
+		assert.False(t, relative == ".." || strings.HasPrefix(relative, ".."+string(filepath.Separator)), "%q leaves the template", path)
+	})
 }
