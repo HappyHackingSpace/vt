@@ -15,6 +15,8 @@ Spin up vulnerable targets from your terminal 🎯
 
 </div>
 
+English · [Kurmancî](README.kmr.md)
+
 `vt` starts vulnerable labs on your machine with Docker Compose: real CVEs, training apps and benchmarks. Use it to learn, to reproduce a CVE or to test a scanner. Browse the targets at [vulnerabletarget.com](https://vulnerabletarget.com).
 
 > [!CAUTION]
