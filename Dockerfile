@@ -37,7 +37,7 @@ ARG VERSION=dev
 RUN CGO_ENABLED=0 GOOS=linux go build -ldflags="-s -w -X 'github.com/happyhackingspace/vt/internal/banner.AppVersion=${VERSION}'" -o /go/bin/vulnerable-target ./cmd/vt
 
 # Final stage for application
-FROM alpine:3.24
+FROM alpine:3.25
 
 # Install runtime dependencies
 RUN apk --no-cache add \
