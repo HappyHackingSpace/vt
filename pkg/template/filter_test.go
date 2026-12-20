@@ -38,7 +38,7 @@ func TestGetFiltered(t *testing.T) {
 		wantIDs []string
 	}{
 		{
-			name:    "no filters returns all sorted by ID",
+			name:    "no filters returns year-less IDs alphabetically",
 			wantIDs: []string{"vt-dvwa", "vt-juice-shop", "vt-webgoat"},
 		},
 		{
@@ -115,4 +115,33 @@ func TestGetFiltered(t *testing.T) {
 			assert.Equal(t, tt.wantIDs, gotIDs)
 		})
 	}
+}
+
+func TestGetFilteredSortsNewestFirst(t *testing.T) {
+	templates := map[string]Template{
+		"vt-2025-100":    {ID: "vt-2025-100"},
+		"vt-2026-5":      {ID: "vt-2026-5"},
+		"vt-2026-117635": {ID: "vt-2026-117635"},
+		"vt-2026-1207":   {ID: "vt-2026-1207"},
+		"vt-vulnotp":     {ID: "vt-vulnotp"},
+		"vt-dvwa":        {ID: "vt-dvwa"},
+	}
+
+	got := GetFiltered(templates, "", nil)
+	gotIDs := make([]string, 0, len(got))
+	for _, tmpl := range got {
+		gotIDs = append(gotIDs, tmpl.ID)
+	}
+
+	// Dated IDs first, newest by year then number; numbers compared as
+	// integers so vt-2026-117635 beats vt-2026-1207. Year-less lab IDs come
+	// last, alphabetically.
+	assert.Equal(t, []string{
+		"vt-2026-117635",
+		"vt-2026-1207",
+		"vt-2026-5",
+		"vt-2025-100",
+		"vt-dvwa",
+		"vt-vulnotp",
+	}, gotIDs)
 }
