@@ -12,6 +12,7 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"slices"
 	"time"
 
@@ -62,6 +63,11 @@ func syncTemplatesRepo(ctx context.Context, repoPath string) (err error) {
 		return damaged(repoPath, err)
 	}
 
+	// On Windows ReadDir says that a file does not exist, and the clone would
+	// then replace it.
+	if info, err := os.Stat(repoPath); err == nil && !info.IsDir() {
+		return fmt.Errorf("%s is not a directory, move it away and run the command again", repoPath)
+	}
 	entries, err := os.ReadDir(repoPath)
 	if err != nil && !os.IsNotExist(err) {
 		return err
@@ -94,7 +100,8 @@ func cloneTemplatesRepo(ctx context.Context, source, repoPath string) error {
 		return err
 	}
 
-	// Remove deletes only an empty directory.
+	// syncTemplatesRepo checked that repoPath is missing or an empty directory,
+	// and Remove deletes only an empty directory: a file would go too.
 	if err := os.Remove(repoPath); err != nil && !os.IsNotExist(err) {
 		return err
 	}
@@ -125,9 +132,13 @@ func updateTemplatesRepo(ctx context.Context, repo *git.Repository, repoPath str
 	if err != nil {
 		return damaged(repoPath, err)
 	}
+	modeOnly, err := ignoreModeChanges(repo, repoPath, status)
+	if err != nil {
+		return damaged(repoPath, err)
+	}
 	for file, s := range status {
-		if s.Worktree != git.Untracked {
-			return fmt.Errorf("uncommitted changes in %s (%s), commit or undo them and run the command again", repoPath, file)
+		if s.Worktree != git.Untracked && !modeOnly[file] {
+			return fmt.Errorf("uncommitted changes in %s (%s), commit or undo them and run the command again", repoPath, filepath.FromSlash(file))
 		}
 	}
 
@@ -229,6 +240,44 @@ func recordInstalled(repo *git.Repository) error {
 		}
 	}
 	return nil
+}
+
+// keepsFileModes reports whether the file system keeps the executable bit.
+// Windows does not, so there a script that git marks executable looks changed
+// right after the clone.
+var keepsFileModes = runtime.GOOS != "windows"
+
+// ignoreModeChanges returns the files that differ from the index only in the
+// executable bit, on a file system that does not keep that bit, and writes
+// their mode as the file system sees it to the index. go-git compares the mode
+// and ignores core.fileMode, so these files would stop every update: in Status
+// and again in the MergeReset that writes the new files.
+func ignoreModeChanges(repo *git.Repository, repoPath string, status git.Status) (map[string]bool, error) {
+	modeOnly := map[string]bool{}
+	if keepsFileModes {
+		return modeOnly, nil
+	}
+	idx, err := repo.Storer.Index()
+	if err != nil {
+		return nil, err
+	}
+	for _, entry := range idx.Entries {
+		if s, ok := status[entry.Name]; !ok || s.Worktree != git.Modified || entry.Mode != filemode.Executable {
+			continue
+		}
+		content, err := os.ReadFile(filepath.Join(repoPath, filepath.FromSlash(entry.Name))) // #nosec G304 -- a path in the templates repository
+		if err != nil {
+			return nil, err
+		}
+		if plumbing.ComputeHash(plumbing.BlobObject, content) == entry.Hash {
+			entry.Mode = filemode.Regular
+			modeOnly[entry.Name] = true
+		}
+	}
+	if len(modeOnly) == 0 {
+		return modeOnly, nil
+	}
+	return modeOnly, repo.Storer.SetIndex(idx)
 }
 
 // moveTo writes the files of commit next over those of commit previous. When that

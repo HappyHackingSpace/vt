@@ -17,6 +17,7 @@ import (
 	"github.com/go-git/go-git/v5"
 	"github.com/go-git/go-git/v5/config"
 	"github.com/go-git/go-git/v5/plumbing"
+	"github.com/go-git/go-git/v5/plumbing/filemode"
 	"github.com/go-git/go-git/v5/plumbing/format/index"
 	"github.com/go-git/go-git/v5/plumbing/object"
 	"github.com/rs/zerolog"
@@ -735,4 +736,78 @@ func TestSyncTemplatesSaysWhatChanged(t *testing.T) {
 
 	assert.Contains(t, captureLog(t, update), "from "+before.String()[:7]+" to "+after.String()[:7])
 	assert.Contains(t, captureLog(t, update), "already up to date ("+after.String()[:7])
+}
+
+// TestSyncTemplatesKeepsFileAtPath checks that an update stops at a file where
+// the templates directory should be. On Windows ReadDir says that a file does
+// not exist, and the clone replaced it.
+func TestSyncTemplatesKeepsFileAtPath(t *testing.T) {
+	// Without the check the update would clone: fail fast, stay off the network.
+	t.Setenv("HTTPS_PROXY", "http://127.0.0.1:1")
+
+	file := filepath.Join(t.TempDir(), "templates")
+	require.NoError(t, os.WriteFile(file, []byte("mine"), 0o600))
+
+	assert.ErrorContains(t, SyncTemplates(t.Context(), file), "not a directory")
+	content, err := os.ReadFile(file) // #nosec G304 -- a file of the test
+	require.NoError(t, err)
+	assert.Equal(t, "mine", string(content))
+}
+
+// makeExecutable marks name executable in the index of the repository at dir
+// and commits that.
+func makeExecutable(t *testing.T, dir, name string) plumbing.Hash {
+	t.Helper()
+	repo, err := git.PlainOpen(dir)
+	require.NoError(t, err)
+	idx, err := repo.Storer.Index()
+	require.NoError(t, err)
+	entry, err := idx.Entry(name)
+	require.NoError(t, err)
+	entry.Mode = filemode.Executable
+	require.NoError(t, repo.Storer.SetIndex(idx))
+	worktree, err := repo.Worktree()
+	require.NoError(t, err)
+	hash, err := worktree.Commit("executable", &git.CommitOptions{
+		Author: &object.Signature{Name: "t", Email: "t@example.com", When: time.Now()},
+	})
+	require.NoError(t, err)
+	return hash
+}
+
+// TestSyncTemplatesIgnoresLostExecutableBit covers a clone on a file system
+// that does not keep the executable bit, such as on Windows: a script of the
+// repository then differs from the index only in its mode.
+func TestSyncTemplatesIgnoresLostExecutableBit(t *testing.T) {
+	const script = "labs/vt-a/run.sh"
+	before := merge(labFiles("vt-a", "A"), map[string]string{script: "#!/bin/sh\n"})
+	after := merge(before, labFiles("vt-a", "Changed"))
+	upstream := t.TempDir()
+	publish(t, upstream, before)
+	makeExecutable(t, upstream, script)
+	clone := filepath.Join(t.TempDir(), "vt-templates")
+	require.NoError(t, cloneTemplatesRepo(t.Context(), upstream, clone))
+	// The bit is lost, as on Windows.
+	require.NoError(t, os.Chmod(filepath.Join(clone, filepath.FromSlash(script)), 0o600))
+	publish(t, upstream, after)
+	want := makeExecutable(t, upstream, script)
+
+	if runtime.GOOS != "windows" {
+		// Where the file system keeps the bit, a lost one is a change of the user.
+		assert.ErrorContains(t, SyncTemplates(t.Context(), clone), "uncommitted changes")
+		assert.Equal(t, before, filesIn(t, clone))
+	}
+
+	keeps := keepsFileModes
+	keepsFileModes = false
+	t.Cleanup(func() { keepsFileModes = keeps })
+
+	require.NoError(t, SyncTemplates(t.Context(), clone))
+	assert.Equal(t, want, headOf(t, clone))
+	assert.Equal(t, after, filesIn(t, clone))
+
+	// A changed script is still the work of the user.
+	writeFile(t, clone, script, "mine")
+	assert.ErrorContains(t, SyncTemplates(t.Context(), clone), filepath.FromSlash(script))
+	assert.Equal(t, "mine", filesIn(t, clone)[script])
 }
