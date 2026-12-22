@@ -85,6 +85,7 @@ func TestCheckDue(t *testing.T) {
 func TestStatePath(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home) // the home directory on Windows
 	t.Setenv("XDG_STATE_HOME", "")
 	assert.Equal(t, filepath.Join(home, ".local", "state", "vt", "update-check"), statePath())
 	t.Setenv("XDG_STATE_HOME", "relative")

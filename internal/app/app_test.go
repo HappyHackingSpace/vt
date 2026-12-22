@@ -14,6 +14,7 @@ import (
 func TestDefaultTemplatesPath(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home) // the home directory on Windows
 	t.Setenv("XDG_DATA_HOME", "")
 	assert.Equal(t, filepath.Join(home, ".local", "share", "vt", "templates"), DefaultConfig().TemplatesPath)
 

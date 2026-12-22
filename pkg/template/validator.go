@@ -75,7 +75,8 @@ func (pc ProviderConfig) Validate(templateID, name string) error {
 		return fmt.Errorf("template '%s', provider '%s': path is empty", templateID, name)
 	}
 
-	if filepath.IsAbs(providerPath) {
+	// "/etc/x" is not absolute on Windows, where it names a path on the current drive.
+	if filepath.IsAbs(providerPath) || strings.HasPrefix(filepath.ToSlash(providerPath), "/") {
 		return fmt.Errorf("template '%s', provider '%s': absolute paths are not allowed", templateID, name)
 	}
 

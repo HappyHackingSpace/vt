@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 
 	"github.com/compose-spec/compose-go/v2/types"
@@ -44,7 +45,7 @@ info: {name: Fixture, author: a, type: Lab, targets: [t], tags: [t]}
 providers: {docker-compose: {path: docker-compose.yaml}}
 `), 0o600))
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "docker-compose.yaml"), []byte(compose), 0o600))
-	require.NoError(t, os.Symlink("/", filepath.Join(dir, "link")))
+	symlink(t, "/", filepath.Join(dir, "link"))
 
 	var logs bytes.Buffer
 	old := log.Logger
@@ -161,4 +162,15 @@ func TestPublishedAddresses(t *testing.T) {
 	}, publishedAddresses(containers))
 
 	assert.Empty(t, publishedAddresses(nil))
+}
+
+// symlink makes a symbolic link, or skips the test where this user cannot make
+// one: Windows allows it only to an administrator or in developer mode.
+func symlink(t *testing.T, target, link string) {
+	t.Helper()
+	err := os.Symlink(target, link)
+	if err != nil && runtime.GOOS == "windows" {
+		t.Skipf("cannot make a symbolic link: %v", err)
+	}
+	require.NoError(t, err)
 }
