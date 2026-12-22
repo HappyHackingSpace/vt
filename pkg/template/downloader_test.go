@@ -811,3 +811,70 @@ func TestSyncTemplatesIgnoresLostExecutableBit(t *testing.T) {
 	assert.ErrorContains(t, SyncTemplates(t.Context(), clone), filepath.FromSlash(script))
 	assert.Equal(t, "mine", filesIn(t, clone)[script])
 }
+
+// cloneWithoutExecutableBit returns a clone of an upstream that holds files, of
+// which script is executable, on a file system that does not keep that bit.
+func cloneWithoutExecutableBit(t *testing.T, files map[string]string, script string) (upstream, clone string) {
+	t.Helper()
+	keeps := keepsFileModes
+	keepsFileModes = false
+	t.Cleanup(func() { keepsFileModes = keeps })
+
+	upstream = t.TempDir()
+	publish(t, upstream, files)
+	makeExecutable(t, upstream, script)
+	clone = filepath.Join(t.TempDir(), "vt-templates")
+	require.NoError(t, cloneTemplatesRepo(t.Context(), upstream, clone))
+	require.NoError(t, os.Chmod(filepath.Join(clone, filepath.FromSlash(script)), 0o600))
+	return upstream, clone
+}
+
+// TestSyncTemplatesRetriesWithoutExecutableBit checks that an update that failed
+// or stopped does not make the next one see changes of the user.
+func TestSyncTemplatesRetriesWithoutExecutableBit(t *testing.T) {
+	const script = "labs/vt-a/run.sh"
+	before := merge(labFiles("vt-a", "A"), map[string]string{script: "#!/bin/sh\n"})
+	after := merge(before, labFiles("vt-a", "Changed"))
+	upstream, clone := cloneWithoutExecutableBit(t, before, script)
+	publish(t, upstream, after)
+	makeExecutable(t, upstream, script)
+
+	require.NoError(t, os.Rename(upstream, upstream+"-away"))
+	assert.ErrorContains(t, SyncTemplates(t.Context(), clone), "cannot download")
+	require.NoError(t, os.Rename(upstream+"-away", upstream))
+
+	// The update stopped after it wrote the modes and before it wrote the files.
+	repo, err := git.PlainOpen(clone)
+	require.NoError(t, err)
+	require.NoError(t, dropExecutableBits(repo, map[string]bool{script: true}))
+
+	require.NoError(t, SyncTemplates(t.Context(), clone))
+	assert.Equal(t, after, filesIn(t, clone))
+}
+
+// TestSyncTemplatesKeepsStagedScript checks that a script that the user changed
+// and staged stops the update, although its content is that of the index.
+func TestSyncTemplatesKeepsStagedScript(t *testing.T) {
+	const script = "labs/vt-a/run.sh"
+	files := merge(labFiles("vt-a", "A"), map[string]string{script: "#!/bin/sh\n"})
+	upstream, clone := cloneWithoutExecutableBit(t, files, script)
+	publish(t, upstream, merge(files, map[string]string{script: "theirs"}))
+
+	writeFile(t, clone, script, "mine")
+	repo, err := git.PlainOpen(clone)
+	require.NoError(t, err)
+	worktree, err := repo.Worktree()
+	require.NoError(t, err)
+	_, err = worktree.Add(script)
+	require.NoError(t, err)
+	// git keeps the mode in the index when core.fileMode is false.
+	idx, err := repo.Storer.Index()
+	require.NoError(t, err)
+	entry, err := idx.Entry(script)
+	require.NoError(t, err)
+	entry.Mode = filemode.Executable
+	require.NoError(t, repo.Storer.SetIndex(idx))
+
+	assert.ErrorContains(t, SyncTemplates(t.Context(), clone), "uncommitted changes")
+	assert.Equal(t, "mine", filesIn(t, clone)[script])
+}

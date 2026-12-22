@@ -132,7 +132,7 @@ func updateTemplatesRepo(ctx context.Context, repo *git.Repository, repoPath str
 	if err != nil {
 		return damaged(repoPath, err)
 	}
-	modeOnly, err := ignoreModeChanges(repo, repoPath, status)
+	modeOnly, err := modeOnlyChanges(repo, repoPath, status)
 	if err != nil {
 		return damaged(repoPath, err)
 	}
@@ -210,6 +210,9 @@ func updateTemplatesRepo(ctx context.Context, repo *git.Repository, repoPath str
 		log.Info().Msgf("downloaded the templates (%s)", shortHash(upstream.Hash()))
 		return nil
 	}
+	if err := dropExecutableBits(repo, modeOnly); err != nil {
+		return err
+	}
 	if err := moveTo(repo, worktree, repoPath, head.Hash(), upstream.Hash()); err != nil {
 		return err
 	}
@@ -247,37 +250,70 @@ func recordInstalled(repo *git.Repository) error {
 // right after the clone.
 var keepsFileModes = runtime.GOOS != "windows"
 
-// ignoreModeChanges returns the files that differ from the index only in the
-// executable bit, on a file system that does not keep that bit, and writes
-// their mode as the file system sees it to the index. go-git compares the mode
-// and ignores core.fileMode, so these files would stop every update: in Status
-// and again in the MergeReset that writes the new files.
-func ignoreModeChanges(repo *git.Repository, repoPath string, status git.Status) (map[string]bool, error) {
-	modeOnly := map[string]bool{}
+// modeOnlyChanges returns the files that differ from HEAD only in the executable
+// bit, on a file system that does not keep that bit. go-git compares the mode and
+// ignores core.fileMode, so it shows these files as changed. Other content is
+// work of the user, also when it is only in the index.
+func modeOnlyChanges(repo *git.Repository, repoPath string, status git.Status) (map[string]bool, error) {
 	if keepsFileModes {
-		return modeOnly, nil
+		return nil, nil
+	}
+	head, err := repo.Head()
+	if errors.Is(err, plumbing.ErrReferenceNotFound) {
+		return nil, nil // an interrupted clone
+	}
+	if err != nil {
+		return nil, err
+	}
+	committed, err := commitFiles(repo, head.Hash())
+	if err != nil {
+		return nil, err
 	}
 	idx, err := repo.Storer.Index()
 	if err != nil {
 		return nil, err
 	}
+
+	modeOnly := map[string]bool{}
 	for _, entry := range idx.Entries {
-		if s, ok := status[entry.Name]; !ok || s.Worktree != git.Modified || entry.Mode != filemode.Executable {
+		s, changed := status[entry.Name]
+		if !changed || s.Worktree == git.Deleted || committed[entry.Name].Mode != filemode.Executable ||
+			committed[entry.Name].Hash != entry.Hash {
 			continue
 		}
-		content, err := os.ReadFile(filepath.Join(repoPath, filepath.FromSlash(entry.Name))) // #nosec G304 -- a path in the templates repository
+		file := filepath.Join(repoPath, filepath.FromSlash(entry.Name))
+		info, err := os.Lstat(file)
+		if err != nil {
+			return nil, err
+		}
+		content, err := readEntry(file, info)
 		if err != nil {
 			return nil, err
 		}
 		if plumbing.ComputeHash(plumbing.BlobObject, content) == entry.Hash {
-			entry.Mode = filemode.Regular
 			modeOnly[entry.Name] = true
 		}
 	}
-	if len(modeOnly) == 0 {
-		return modeOnly, nil
+	return modeOnly, nil
+}
+
+// dropExecutableBits writes the mode of files to the index as the file system
+// sees it. Without this the MergeReset in moveTo stops at them. Call it right
+// before moveTo, which writes the index again.
+func dropExecutableBits(repo *git.Repository, files map[string]bool) error {
+	if len(files) == 0 {
+		return nil
 	}
-	return modeOnly, repo.Storer.SetIndex(idx)
+	idx, err := repo.Storer.Index()
+	if err != nil {
+		return err
+	}
+	for _, entry := range idx.Entries {
+		if files[entry.Name] {
+			entry.Mode = filemode.Regular
+		}
+	}
+	return repo.Storer.SetIndex(idx)
 }
 
 // moveTo writes the files of commit next over those of commit previous. When that
