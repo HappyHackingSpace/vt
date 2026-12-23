@@ -36,3 +36,12 @@ func TestIsTerminal(t *testing.T) {
 	require.NoError(t, file.Close())
 	assert.False(t, IsTerminal(file), "a closed file")
 }
+
+// TestNullDeviceIsNoTerminal protects "vt list > /dev/null": the list must not
+// open a screen that nobody sees and that waits for a key.
+func TestNullDeviceIsNoTerminal(t *testing.T) {
+	file, err := os.OpenFile(os.DevNull, os.O_RDWR, 0)
+	require.NoError(t, err)
+	defer file.Close() //nolint:errcheck
+	assert.False(t, IsTerminal(file))
+}

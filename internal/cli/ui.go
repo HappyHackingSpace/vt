@@ -73,10 +73,14 @@ func wantsScreen(cmd *cobra.Command) (bool, error) {
 	return !plain && interactive(), err
 }
 
+// isTerminal is a variable so that a test can open the screen without a
+// terminal.
+var isTerminal = logger.IsTerminal
+
 // interactive reports whether a person sits at the terminal: the input and
 // the output are both terminals and the terminal can move the cursor.
 func interactive() bool {
-	return logger.IsTerminal(os.Stdin) && logger.IsTerminal(os.Stdout) &&
+	return isTerminal(os.Stdin) && isTerminal(os.Stdout) &&
 		os.Getenv("TERM") != "dumb" && os.Getenv("CI") == "" && os.Getenv("VT_NO_TUI") == ""
 }
 

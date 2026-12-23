@@ -23,14 +23,18 @@ import (
 )
 
 // fakeTerminal makes the commands believe that a person sits at a terminal. The
-// null device stands in for it.
+// null device takes what they print.
 func fakeTerminal(t *testing.T) {
 	t.Helper()
 	null, err := os.OpenFile(os.DevNull, os.O_RDWR, 0)
 	require.NoError(t, err)
-	stdin, stdout := os.Stdin, os.Stdout
+	stdin, stdout, original := os.Stdin, os.Stdout, isTerminal
 	os.Stdin, os.Stdout = null, null
-	t.Cleanup(func() { os.Stdin, os.Stdout = stdin, stdout; assert.NoError(t, null.Close()) })
+	isTerminal = func(*os.File) bool { return true }
+	t.Cleanup(func() {
+		os.Stdin, os.Stdout, isTerminal = stdin, stdout, original
+		assert.NoError(t, null.Close())
+	})
 
 	t.Setenv("TERM", "xterm")
 	t.Setenv("CI", "")
