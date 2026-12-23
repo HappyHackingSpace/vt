@@ -60,7 +60,7 @@ The schema rejects these documents, and `vt` loads them.
 | `cvss.score: 9.1` without quotes | The YAML decoder reads a number into a text field. | `score as a number` |
 | A number in a text field, for example `name: 1` | The same. | `name as a number`, `remediation as numbers` |
 | One finding that is not in a list | Older templates have this form. | `one finding, no list` |
-| A finding without `id`, `name` or `auth_required`, or with an unknown `location` | The findings only describe the lab. A mistake in them never stops the lab. | `finding without an id`, `finding without login flag`, `unknown finding location` |
+| A finding without `id`, `name` or `auth_required`, or with an unknown `location` or a wrong `chain` | The findings only describe the lab. A mistake in them never stops the lab. | `finding without an id`, `finding without login flag`, `unknown finding location`, `chain as text`, `empty step in a chain` |
 
 The first line is important for authors: many templates write the score without quotes.
 Until the schema accepts a number, an editor that uses the schema shows an error for these templates.

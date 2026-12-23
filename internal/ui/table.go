@@ -69,12 +69,19 @@ func DetailsWidth(style Style, width int, fields ...[2]string) string {
 	return strings.Join(lines, "\n")
 }
 
-// wrapLines breaks each line of s between words. text.WrapSoft alone joins the
-// lines of a list into one paragraph.
+// wrapLines breaks each line of s between words, and a line that starts with
+// spaces keeps them on each part. text.WrapSoft alone joins the lines of a list
+// into one paragraph and drops the spaces.
 func wrapLines(s string, width int) string {
 	lines := strings.Split(s, "\n")
 	for i, line := range lines {
-		lines[i] = text.WrapSoft(line, width)
+		words := strings.TrimLeft(line, " ")
+		indent := line[:len(line)-len(words)]
+		if width-len(indent) < minWrap {
+			words, indent = line, ""
+		}
+		wrapped := text.WrapSoft(words, width-len(indent))
+		lines[i] = indent + strings.ReplaceAll(wrapped, "\n", "\n"+indent)
 	}
 	return strings.Join(lines, "\n")
 }

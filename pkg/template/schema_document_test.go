@@ -109,7 +109,7 @@ func TestSchemaAndLoaderAgree(t *testing.T) {
 		"score as a number":        {with("  tags: [g]\n", "  tags: [g]\n  cvss: {score: 9.1}\n"), true},
 		"a full finding": {valid + "vulnerabilities:\n" +
 			"  - {id: f1, name: SQL injection, cwe: CWE-89, method: POST, endpoint: /login," +
-			" param: username, location: body, auth_required: false, vulnerable: true}\n", true},
+			" param: username, location: body, auth_required: false, vulnerable: true, chain: [Log in]}\n", true},
 
 		"no id":                  {without("id: " + id + "\n"), false},
 		"no info":                {"id: " + id + "\nproviders: {docker-compose: {path: docker-compose.yaml}}\n", false},
@@ -184,6 +184,8 @@ func TestSchemaAndLoaderDiffer(t *testing.T) {
 		"findings as text":           {content: valid + "vulnerabilities: text\n", rejectedAt: "/vulnerabilities"},
 		"finding without an id":      {content: valid + "vulnerabilities: [{name: n, auth_required: false}]\n", rejectedAt: "/vulnerabilities/0"},
 		"finding without login flag": {content: valid + "vulnerabilities: [{id: f1, name: n}]\n", rejectedAt: "/vulnerabilities/0"},
+		"chain as text":              {content: valid + "vulnerabilities: [{id: f1, name: n, auth_required: false, chain: a}]\n", rejectedAt: "/vulnerabilities/0/chain"},
+		"empty step in a chain":      {content: valid + "vulnerabilities: [{id: f1, name: n, auth_required: false, chain: ['']}]\n", rejectedAt: "/vulnerabilities/0/chain/0"},
 		"unknown finding location":   {content: valid + "vulnerabilities: [{id: f1, name: n, auth_required: false, location: form}]\n", rejectedAt: "/vulnerabilities/0/location"},
 
 		// The schema accepts, vt does not load.

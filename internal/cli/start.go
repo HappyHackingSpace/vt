@@ -150,14 +150,15 @@ func (c *CLI) startTemplate(ctx context.Context, prov provider.Provider, id stri
 		log.Warn().Msgf("%s is running, but vt cannot read its address, run 'vt ps'", id)
 		return nil
 	}
-	fmt.Print(started(ui.NewStyle(os.Stdout), ui.Width(os.Stdout), id, prov.Name(), deployments[i].Addresses, template.PostInstall))
+	fmt.Print(started(ui.NewStyle(os.Stdout), ui.Width(os.Stdout), prov.Name(), deployments[i].Addresses, *template))
 	return nil
 }
 
 // started returns what start prints for a lab that runs: where to reach it,
-// the notes of its template and the command that stops it. It fits width columns,
-// and a width of 0 means no limit.
-func started(style ui.Style, width int, id, providerName string, addresses, notes []string) string {
+// the notes of its template, the command that stops it and, when the template has
+// them, where to read the exploitation steps. It fits width columns, and a width
+// of 0 means no limit.
+func started(style ui.Style, width int, providerName string, addresses []string, template tmpl.Template) string {
 	reach := []string{"the template publishes no port"}
 	if len(addresses) > 0 {
 		reach = nil
@@ -165,12 +166,16 @@ func started(style ui.Style, width int, id, providerName string, addresses, note
 	for _, address := range addresses {
 		reach = append(reach, style.Address(address))
 	}
-	return fmt.Sprintf("\n  %s %s is running\n\n%s\n\n",
-		style.Good("✓"), style.Heading(id),
+	steps := ""
+	if template.Vulnerabilities.HasSteps() {
+		steps = "  See the exploitation steps: " + style.Name("vt inspect "+template.ID) + "\n\n"
+	}
+	return fmt.Sprintf("\n  %s %s is running\n\n%s\n\n%s",
+		style.Good("✓"), style.Heading(template.ID),
 		ui.DetailsWidth(style, width,
 			[2]string{"Address", strings.Join(reach, "\n")},
 			[2]string{"Provider", providerName},
-			[2]string{"Notes", strings.Join(notes, "\n")},
-			[2]string{"Stop", "vt stop --id " + id},
-		))
+			[2]string{"Notes", strings.Join(template.PostInstall, "\n")},
+			[2]string{"Stop", "vt stop --id " + template.ID},
+		), steps)
 }
