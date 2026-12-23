@@ -138,7 +138,7 @@ func TestWithoutIDListsDeployments(t *testing.T) {
 
 // TestPlaybookRunAndStop covers a playbook whose templates all exist.
 func TestPlaybookRunAndStop(t *testing.T) {
-	fake := &fakeProvider{deployments: []provider.ListDeployment{{TemplateID: "vt-a", Status: "running"}}}
+	fake := &fakeProvider{deployments: []provider.ListDeployment{{TemplateID: "vt-a"}}}
 	c := newCLI(t, fake)
 	require.NoError(t, os.WriteFile(filepath.Join(c.app.Config.TemplatesPath, "playbooks", "vt-pb-2.yaml"),
 		[]byte("id: vt-pb-2\ninfo: {name: Q}\ntemplates: [vt-a]\n"), 0o600))
@@ -185,7 +185,8 @@ func TestUnreadableTemplates(t *testing.T) {
 // TestDockerIsDown checks the commands that first ask which labs run.
 func TestDockerIsDown(t *testing.T) {
 	down := errors.New("daemon is down")
-	for _, args := range []string{"start --tags t", "stop --tags t", "ps", "ps --plain"} {
+	for _, args := range []string{"start --tags t", "stop --tags t", "playbook run --id vt-pb-1",
+		"playbook stop --id vt-pb-1", "ps", "ps --plain"} {
 		fake := &fakeProvider{listErr: down}
 		_, err := run(t, fake, args)
 		assert.ErrorIs(t, err, down, args)

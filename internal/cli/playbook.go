@@ -1,9 +1,12 @@
 package cli
 
 import (
+	"context"
 	"fmt"
+	"slices"
 	"strings"
 
+	"github.com/happyhackingspace/vt/pkg/provider"
 	tmpl "github.com/happyhackingspace/vt/pkg/template"
 	"github.com/rs/zerolog/log"
 	"github.com/spf13/cobra"
@@ -65,7 +68,11 @@ func (c *CLI) newPlaybookRunCommand() *cobra.Command {
 
 			log.Info().Msgf("running playbook '%s' [%s] (%d templates)", pb.Info.Name, pb.ID, len(pb.Templates))
 
-			err = forEachTemplate(cmd.Context(), "start", pb.Templates, func(id string) error {
+			ids, err := playbookLabs(cmd.Context(), prov, pb.Templates, false)
+			if err != nil {
+				return err
+			}
+			err = forEachTemplate(cmd.Context(), "start", ids, func(id string) error {
 				return c.startTemplate(cmd.Context(), prov, id)
 			})
 			if err != nil {
@@ -126,7 +133,14 @@ func (c *CLI) newPlaybookStopCommand() *cobra.Command {
 
 			log.Info().Msgf("stopping playbook '%s' [%s] (%d templates)", pb.Info.Name, pb.ID, len(pb.Templates))
 
-			err = forEachTemplate(cmd.Context(), "stop", pb.Templates, func(id string) error {
+			ids, err := playbookLabs(cmd.Context(), prov, pb.Templates, true)
+			if err != nil {
+				return err
+			}
+			if len(ids) == 0 {
+				return fmt.Errorf("no template of playbook '%s' is deployed", pb.ID)
+			}
+			err = forEachTemplate(cmd.Context(), "stop", ids, func(id string) error {
 				return prov.Stop(cmd.Context(), &tmpl.Template{ID: id})
 			})
 			if err != nil {
@@ -179,4 +193,26 @@ func (c *CLI) newPlaybookListCommand() *cobra.Command {
 
 	addPlainFlag(cmd)
 	return cmd
+}
+
+// playbookLabs returns the templates of ids that are deployed or, with deployed
+// false, the ones that do not run yet. It says which ones it leaves out: they
+// are already as the command wants them, so they are not a failure.
+func playbookLabs(ctx context.Context, prov provider.Provider, ids []string, deployed bool) ([]string, error) {
+	deployments, err := prov.List(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return slices.DeleteFunc(slices.Clone(ids), func(id string) bool {
+		i := slices.IndexFunc(deployments, func(d provider.ListDeployment) bool { return d.TemplateID == id })
+		switch {
+		case deployed && i < 0:
+			log.Info().Msgf("%s is not deployed", id)
+			return true
+		case !deployed && i >= 0 && deployments[i].Status == "running":
+			log.Info().Msgf("%s already runs", id)
+			return true
+		}
+		return false
+	}), nil
 }
