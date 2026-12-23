@@ -65,6 +65,7 @@ func (d *DockerCompose) Start(ctx context.Context, template *tmpl.Template) erro
 	if err != nil {
 		return err
 	}
+	defer closeDockerCLI(dockerCli)
 
 	containers, err := deploymentContainers(ctx, dockerCli, template.ID)
 	if err != nil {
@@ -145,6 +146,7 @@ func (d *DockerCompose) Stop(ctx context.Context, template *tmpl.Template) error
 	if err != nil {
 		return err
 	}
+	defer closeDockerCLI(dockerCli)
 
 	containers, err := deploymentContainers(ctx, dockerCli, template.ID)
 	if err != nil {
