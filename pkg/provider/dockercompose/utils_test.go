@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"os"
 	"path/filepath"
+	"runtime"
+	"strings"
 	"testing"
 
 	"github.com/compose-spec/compose-go/v2/types"
@@ -44,7 +46,9 @@ info: {name: Fixture, author: a, type: Lab, targets: [t], tags: [t]}
 providers: {docker-compose: {path: docker-compose.yaml}}
 `), 0o600))
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "docker-compose.yaml"), []byte(compose), 0o600))
-	require.NoError(t, os.Symlink("/", filepath.Join(dir, "link")))
+	if strings.Contains(compose, "./link") {
+		symlink(t, "/", filepath.Join(dir, "link"))
+	}
 
 	var logs bytes.Buffer
 	old := log.Logger
@@ -100,6 +104,10 @@ func TestLoadComposeProjectBindsLoopback(t *testing.T) {
 // TestLoadComposeProjectWarnsAboutHostAccess checks that the user learns when a
 // lab can reach the host, and that a lab which stays in its container is quiet.
 func TestLoadComposeProjectWarnsAboutHostAccess(t *testing.T) {
+	root := "/"
+	if runtime.GOOS == "windows" { // where Compose looks for / in the lab
+		root = "C:/"
+	}
 	for config, want := range map[string]string{
 		"privileged: true":     "privileged",
 		"network_mode: host":   "host network",
@@ -115,19 +123,21 @@ func TestLoadComposeProjectWarnsAboutHostAccess(t *testing.T) {
 
 		"build: {context: ., ssh: [default]}":                                           "SSH agent or keys",
 		"build: {context: ., secrets: [token]}\nsecrets: {token: {environment: TOKEN}}": "a secret from the host",
-		"build: {context: /}":                                  "builds from / on the host",
-		"build: {context: ../}":                                "/labs on the host",
-		"build: {context: .}":                                  "",
-		"build: {context: ./app}":                              "",
-		"build: {context: https://github.com/example/lab.git}": "",
+		"build: {context: " + root + "}":                                                "builds from " + root + " on the host",
+		"build: {context: ../}":                                                         "/labs on the host",
+		"build: {context: .}":                                                           "",
+		"build: {context: ./app}":                                                       "",
+		"build: {context: https://github.com/example/lab.git}":                          "",
 	} {
-		_, logs := loadFixture(t, "services:\n  web:\n    image: busybox\n    "+config+"\n")
-		if want == "" {
-			assert.Empty(t, logs, config)
-			continue
-		}
-		assert.Contains(t, logs, want, config)
-		assert.Contains(t, logs, "web", config)
+		t.Run(config, func(t *testing.T) {
+			_, logs := loadFixture(t, "services:\n  web:\n    image: busybox\n    "+config+"\n")
+			if want == "" {
+				assert.Empty(t, logs)
+				return
+			}
+			assert.Contains(t, filepath.ToSlash(logs), want)
+			assert.Contains(t, logs, "web")
+		})
 	}
 }
 
@@ -161,4 +171,15 @@ func TestPublishedAddresses(t *testing.T) {
 	}, publishedAddresses(containers))
 
 	assert.Empty(t, publishedAddresses(nil))
+}
+
+// symlink makes a symbolic link, or skips the test where this user cannot make
+// one: Windows allows it only to an administrator or in developer mode.
+func symlink(t *testing.T, target, link string) {
+	t.Helper()
+	err := os.Symlink(target, link)
+	if err != nil && runtime.GOOS == "windows" {
+		t.Skipf("cannot make a symbolic link: %v", err)
+	}
+	require.NoError(t, err)
 }

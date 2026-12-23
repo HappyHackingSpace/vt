@@ -6,6 +6,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -13,6 +14,7 @@ import (
 	"github.com/rs/zerolog"
 	"github.com/rs/zerolog/log"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 // createTestTemplate writes a minimal valid template directory under basePath.
@@ -170,7 +172,7 @@ func TestSymlinkDoesNotHideSiblings(t *testing.T) {
 	group := filepath.Join(repo, "labs", "group")
 	createTestTemplate(t, group, "vt-z")
 	assert.NoError(t, os.WriteFile(filepath.Join(group, "vt-z", "docker-compose.yaml"), nil, 0600))
-	assert.NoError(t, os.Symlink(os.DevNull, filepath.Join(group, "a-link")))
+	symlink(t, os.DevNull, filepath.Join(group, "a-link"))
 
 	templates, _, err := LoadRepo(t.Context(), repo)
 	assert.NoError(t, err)
@@ -301,7 +303,7 @@ post-install: ["\e[2Jfake"]
 	assert.NoError(t, os.WriteFile(filepath.Join(labs, "vt-empty", "index.yaml"), nil, 0600))
 
 	assert.NoError(t, os.Mkdir(filepath.Join(labs, "vt-index-link"), 0750))
-	assert.NoError(t, os.Symlink(filepath.Join(outside, "vt-index-link", "index.yaml"), filepath.Join(labs, "vt-index-link", "index.yaml")))
+	symlink(t, filepath.Join(outside, "vt-index-link", "index.yaml"), filepath.Join(labs, "vt-index-link", "index.yaml"))
 
 	templates, playbooks, err := LoadRepo(t.Context(), repo)
 	assert.NoError(t, err)
@@ -310,9 +312,20 @@ post-install: ["\e[2Jfake"]
 
 	compose := filepath.Join(outside, "docker-compose.yaml")
 	assert.NoError(t, os.WriteFile(compose, nil, 0600))
-	assert.NoError(t, os.Symlink(compose, filepath.Join(labs, "vt-compose-link", "docker-compose.yaml")))
+	symlink(t, compose, filepath.Join(labs, "vt-compose-link", "docker-compose.yaml"))
 	_, _, err = GetDockerComposePath("vt-compose-link", repo)
 	assert.ErrorContains(t, err, "invalid docker-compose path")
 	_, _, err = templates["vt-compose-link"].DockerComposePath()
 	assert.ErrorContains(t, err, "invalid docker-compose path")
+}
+
+// symlink makes a symbolic link, or skips the test where this user cannot make
+// one: Windows allows it only to an administrator or in developer mode.
+func symlink(t *testing.T, target, link string) {
+	t.Helper()
+	err := os.Symlink(target, link)
+	if err != nil && runtime.GOOS == "windows" {
+		t.Skipf("cannot make a symbolic link: %v", err)
+	}
+	require.NoError(t, err)
 }

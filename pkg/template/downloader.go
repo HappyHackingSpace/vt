@@ -12,6 +12,7 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"slices"
 	"time"
 
@@ -62,6 +63,11 @@ func syncTemplatesRepo(ctx context.Context, repoPath string) (err error) {
 		return damaged(repoPath, err)
 	}
 
+	// On Windows ReadDir says that a file does not exist, and the clone would
+	// then replace it.
+	if info, err := os.Stat(repoPath); err == nil && !info.IsDir() {
+		return fmt.Errorf("%s is not a directory, move it away and run the command again", repoPath)
+	}
 	entries, err := os.ReadDir(repoPath)
 	if err != nil && !os.IsNotExist(err) {
 		return err
@@ -94,7 +100,8 @@ func cloneTemplatesRepo(ctx context.Context, source, repoPath string) error {
 		return err
 	}
 
-	// Remove deletes only an empty directory.
+	// syncTemplatesRepo checked that repoPath is missing or an empty directory,
+	// and Remove deletes only an empty directory: a file would go too.
 	if err := os.Remove(repoPath); err != nil && !os.IsNotExist(err) {
 		return err
 	}
@@ -125,9 +132,13 @@ func updateTemplatesRepo(ctx context.Context, repo *git.Repository, repoPath str
 	if err != nil {
 		return damaged(repoPath, err)
 	}
+	modeOnly, err := modeOnlyChanges(repo, repoPath, status)
+	if err != nil {
+		return damaged(repoPath, err)
+	}
 	for file, s := range status {
-		if s.Worktree != git.Untracked {
-			return fmt.Errorf("uncommitted changes in %s (%s), commit or undo them and run the command again", repoPath, file)
+		if s.Worktree != git.Untracked && !modeOnly[file] {
+			return fmt.Errorf("uncommitted changes in %s (%s), commit or undo them and run the command again", repoPath, filepath.FromSlash(file))
 		}
 	}
 
@@ -199,6 +210,9 @@ func updateTemplatesRepo(ctx context.Context, repo *git.Repository, repoPath str
 		log.Info().Msgf("downloaded the templates (%s)", shortHash(upstream.Hash()))
 		return nil
 	}
+	if err := dropExecutableBits(repo, modeOnly); err != nil {
+		return err
+	}
 	if err := moveTo(repo, worktree, repoPath, head.Hash(), upstream.Hash()); err != nil {
 		return err
 	}
@@ -229,6 +243,77 @@ func recordInstalled(repo *git.Repository) error {
 		}
 	}
 	return nil
+}
+
+// keepsFileModes reports whether the file system keeps the executable bit.
+// Windows does not, so there a script that git marks executable looks changed
+// right after the clone.
+var keepsFileModes = runtime.GOOS != "windows"
+
+// modeOnlyChanges returns the files that differ from HEAD only in the executable
+// bit, on a file system that does not keep that bit. go-git compares the mode and
+// ignores core.fileMode, so it shows these files as changed. Other content is
+// work of the user, also when it is only in the index.
+func modeOnlyChanges(repo *git.Repository, repoPath string, status git.Status) (map[string]bool, error) {
+	if keepsFileModes {
+		return nil, nil
+	}
+	head, err := repo.Head()
+	if errors.Is(err, plumbing.ErrReferenceNotFound) {
+		return nil, nil // an interrupted clone
+	}
+	if err != nil {
+		return nil, err
+	}
+	committed, err := commitFiles(repo, head.Hash())
+	if err != nil {
+		return nil, err
+	}
+	idx, err := repo.Storer.Index()
+	if err != nil {
+		return nil, err
+	}
+
+	modeOnly := map[string]bool{}
+	for _, entry := range idx.Entries {
+		s, changed := status[entry.Name]
+		if !changed || s.Worktree == git.Deleted || committed[entry.Name].Mode != filemode.Executable ||
+			committed[entry.Name].Hash != entry.Hash {
+			continue
+		}
+		file := filepath.Join(repoPath, filepath.FromSlash(entry.Name))
+		info, err := os.Lstat(file)
+		if err != nil {
+			return nil, err
+		}
+		content, err := readEntry(file, info)
+		if err != nil {
+			return nil, err
+		}
+		if plumbing.ComputeHash(plumbing.BlobObject, content) == entry.Hash {
+			modeOnly[entry.Name] = true
+		}
+	}
+	return modeOnly, nil
+}
+
+// dropExecutableBits writes the mode of files to the index as the file system
+// sees it. Without this the MergeReset in moveTo stops at them. Call it right
+// before moveTo, which writes the index again.
+func dropExecutableBits(repo *git.Repository, files map[string]bool) error {
+	if len(files) == 0 {
+		return nil
+	}
+	idx, err := repo.Storer.Index()
+	if err != nil {
+		return err
+	}
+	for _, entry := range idx.Entries {
+		if files[entry.Name] {
+			entry.Mode = filemode.Regular
+		}
+	}
+	return repo.Storer.SetIndex(idx)
 }
 
 // moveTo writes the files of commit next over those of commit previous. When that

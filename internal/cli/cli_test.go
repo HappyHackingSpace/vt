@@ -190,6 +190,7 @@ func TestCommandsReturnErrors(t *testing.T) {
 func TestNoHomeDirectory(t *testing.T) {
 	t.Chdir(t.TempDir())
 	t.Setenv("HOME", "")
+	t.Setenv("USERPROFILE", "") // the home directory on Windows
 	fake := &fakeProvider{}
 
 	for _, args := range [][]string{{"list"}, {"template", "--update"}} {

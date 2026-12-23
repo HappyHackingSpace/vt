@@ -53,3 +53,15 @@ jobs:
       # Starts and removes real containers, so it needs the Docker daemon of the runner.
       - name: Test against Docker
         run: go test -tags docker ./pkg/provider/dockercompose/
+
+  # vt ships a Windows binary: file modes, paths and the home directory differ there.
+  test-windows:
+    name: "Test (Windows)"
+    runs-on: windows-2025
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+
+      - uses: ./.github/actions/setup-go
+
+      - name: Test
+        run: go test ./...
