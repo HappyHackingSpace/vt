@@ -72,3 +72,19 @@ func TestWrap(t *testing.T) {
 	assert.Equal(t, text, Wrap(text, 23, 4), "too little room")
 	assert.Equal(t, text, Wrap(text, len(text)+4, 4), "it fits")
 }
+
+// TestDetailsKeepsTheIndent checks that a wrapped step stays below its finding.
+func TestDetailsKeepsTheIndent(t *testing.T) {
+	out := DetailsWidth(Style{}, 40, [2]string{"Text", "Finding\n  1. Send the file to the upload page\n  2. Open it"})
+	assert.Equal(t, `  Text  Finding
+          1. Send the file to the upload
+          page
+          2. Open it`, out)
+
+	// The longest label of "vt inspect" on a narrow terminal.
+	out = DetailsWidth(Style{}, 40, [2]string{"Vulnerabilities", "Finding\n  1. Send the file to the page\n  2. Open it"})
+	assert.Equal(t, `  Vulnerabilities  Finding
+                     1. Send the file to
+                     the page
+                     2. Open it`, out)
+}
