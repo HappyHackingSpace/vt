@@ -8,13 +8,14 @@ import (
 	"testing/synctest"
 	"time"
 
-	"github.com/docker/compose/v2/pkg/api"
+	"github.com/docker/compose/v5/pkg/api"
+	"github.com/moby/moby/api/types/container"
 	"github.com/stretchr/testify/assert"
 )
 
 func TestStackHealth(t *testing.T) {
 	running := func(health string) api.ContainerSummary {
-		return api.ContainerSummary{State: "running", Health: health}
+		return api.ContainerSummary{State: "running", Health: container.HealthStatus(health)}
 	}
 	ended := api.ContainerSummary{State: "exited", Health: "unhealthy"}
 
@@ -32,7 +33,7 @@ func TestStackHealth(t *testing.T) {
 // clock is a fake one.
 func TestWaitHealthy(t *testing.T) {
 	state := func(health string) []api.ContainerSummary {
-		return []api.ContainerSummary{{State: "running", Health: health}}
+		return []api.ContainerSummary{{State: "running", Health: container.HealthStatus(health)}}
 	}
 	crashed := append(state("starting"), api.ContainerSummary{State: "exited", ExitCode: 1})
 

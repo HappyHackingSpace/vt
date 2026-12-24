@@ -14,8 +14,8 @@ import (
 	"time"
 
 	"github.com/docker/cli/cli/command"
-	"github.com/docker/compose/v2/pkg/api"
-	"github.com/docker/compose/v2/pkg/compose"
+	"github.com/docker/compose/v5/pkg/api"
+	"github.com/docker/compose/v5/pkg/compose"
 	"github.com/happyhackingspace/vt/pkg/provider"
 	tmpl "github.com/happyhackingspace/vt/pkg/template"
 	"github.com/rs/zerolog/log"
@@ -80,7 +80,11 @@ func (d *DockerCompose) Start(ctx context.Context, template *tmpl.Template) erro
 		return err
 	}
 
-	volumes, err := compose.NewComposeService(dockerCli).Volumes(ctx, project.Name, api.VolumesOptions{})
+	service, err := compose.NewComposeService(dockerCli)
+	if err != nil {
+		return err
+	}
+	volumes, err := service.Volumes(ctx, project.Name, api.VolumesOptions{})
 	if err != nil {
 		return err
 	}
@@ -188,7 +192,7 @@ func stackStatus(containers []api.ContainerSummary) string {
 func stackHealth(containers []api.ContainerSummary) string {
 	for _, health := range []string{"unhealthy", "starting", "healthy"} {
 		if slices.ContainsFunc(containers, func(c api.ContainerSummary) bool {
-			return c.State == "running" && c.Health == health
+			return c.State == "running" && string(c.Health) == health
 		}) {
 			return health
 		}
@@ -260,8 +264,12 @@ func (d *DockerCompose) Logs(ctx context.Context, templateID string, lines int) 
 		return "", errors.New("deployment not running")
 	}
 
+	service, err := compose.NewComposeService(dockerCli)
+	if err != nil {
+		return "", err
+	}
 	var out logLines
-	err = compose.NewComposeService(dockerCli).Logs(ctx, toProjectName(templateID), &out,
+	err = service.Logs(ctx, toProjectName(templateID), &out,
 		api.LogOptions{Tail: strconv.Itoa(lines)})
 	return out.text.String(), err
 }

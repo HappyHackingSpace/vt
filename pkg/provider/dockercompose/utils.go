@@ -17,8 +17,8 @@ import (
 	"github.com/compose-spec/compose-go/v2/types"
 	"github.com/docker/cli/cli/command"
 	"github.com/docker/cli/cli/flags"
-	"github.com/docker/compose/v2/pkg/api"
-	"github.com/docker/compose/v2/pkg/compose"
+	"github.com/docker/compose/v5/pkg/api"
+	"github.com/docker/compose/v5/pkg/compose"
 	tmpl "github.com/happyhackingspace/vt/pkg/template"
 	"github.com/rs/zerolog/log"
 )
@@ -214,7 +214,10 @@ func runStep(ctx context.Context, name string, step func(ctx context.Context) er
 // runComposeUp builds, creates and starts the project. created reports whether
 // it reached the step that creates networks, volumes and containers.
 func runComposeUp(ctx context.Context, dockerCli command.Cli, project *types.Project, output *startOutput) (created bool, err error) {
-	composeService := compose.NewComposeService(dockerCli)
+	composeService, err := compose.NewComposeService(dockerCli)
+	if err != nil {
+		return false, err
+	}
 
 	servicesToBuild := []string{}
 	for name, service := range project.Services {
@@ -308,7 +311,10 @@ func waitHealthy(ctx context.Context, output *startOutput, list func() ([]api.Co
 // runComposeDown removes a project by name. Compose rebuilds the project from
 // the labels of its resources, so the compose file is not needed.
 func runComposeDown(ctx context.Context, dockerCli command.Cli, projectName string, volumes bool) error {
-	composeService := compose.NewComposeService(dockerCli)
+	composeService, err := compose.NewComposeService(dockerCli)
+	if err != nil {
+		return err
+	}
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Minute)
 	defer cancel()
 
@@ -335,7 +341,10 @@ func toProjectName(templateID string) string {
 
 // listVTProjects lists the Compose projects whose name starts with vt-.
 func listVTProjects(ctx context.Context, dockerCli command.Cli) ([]api.Stack, error) {
-	composeService := compose.NewComposeService(dockerCli)
+	composeService, err := compose.NewComposeService(dockerCli)
+	if err != nil {
+		return nil, err
+	}
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 
@@ -356,7 +365,10 @@ func listVTProjects(ctx context.Context, dockerCli command.Cli) ([]api.Stack, er
 
 // getProjectContainers returns container details for a given project name.
 func getProjectContainers(ctx context.Context, dockerCli command.Cli, projectName string) ([]api.ContainerSummary, error) {
-	composeService := compose.NewComposeService(dockerCli)
+	composeService, err := compose.NewComposeService(dockerCli)
+	if err != nil {
+		return nil, err
+	}
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 
