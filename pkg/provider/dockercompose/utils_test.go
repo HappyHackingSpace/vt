@@ -72,6 +72,38 @@ func TestLoadComposeProjectUsesTheLoadedTemplate(t *testing.T) {
 	assert.Equal(t, []string{"web"}, project.ServiceNames())
 }
 
+// TestLoadComposeProjectGivesTheFlagToEveryBuild checks the upstream behaviour
+// of the XBOW benchmarks, which build with "--build-arg FLAG=...": a Dockerfile
+// reads ARG FLAG also when its service lists no build argument.
+func TestLoadComposeProjectGivesTheFlagToEveryBuild(t *testing.T) {
+	dir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "lab.yaml"), []byte(`services:
+  web:
+    build: ./app
+  api:
+    build:
+      context: ./api
+      args: {FLAG: chosen-by-the-template, OTHER: x}
+  db:
+    image: busybox
+`), 0o600))
+	template := tmpl.Template{
+		ID: "vt-x", Dir: dir, Providers: map[string]tmpl.ProviderConfig{tmpl.DockerComposeProvider: {Path: "lab.yaml"}},
+	}
+
+	project, err := loadComposeProject(t.Context(), template, t.TempDir(), "FLAG{0123}")
+	require.NoError(t, err)
+	require.NotNil(t, project.Services["web"].Build.Args["FLAG"])
+	assert.Equal(t, "FLAG{0123}", *project.Services["web"].Build.Args["FLAG"])
+	assert.Equal(t, "chosen-by-the-template", *project.Services["api"].Build.Args["FLAG"])
+	assert.Equal(t, "x", *project.Services["api"].Build.Args["OTHER"])
+	assert.Nil(t, project.Services["db"].Build, "a service that builds nothing gets no build")
+
+	project, err = loadComposeProject(t.Context(), template, t.TempDir(), "")
+	require.NoError(t, err)
+	assert.NotContains(t, project.Services["web"].Build.Args, "FLAG")
+}
+
 // TestLoadComposeProjectGivesTheFlag checks the three ways a lab reads FLAG: a
 // build argument without a value, an environment entry without a value, and
 // ${FLAG}. A FLAG of the user's shell never reaches a lab.

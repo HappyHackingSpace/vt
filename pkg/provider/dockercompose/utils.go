@@ -48,8 +48,9 @@ func closeDockerCLI(dockerCli command.Cli) {
 }
 
 // loadComposeProject reads the compose file of template. A flag that is not
-// empty is FLAG for the interpolation and the build arguments. The rest of the
-// environment stays out: a variable of the user's shell must not change a lab.
+// empty is FLAG for the interpolation, and a build argument of every service
+// that builds. The rest of the environment stays out: a variable of the user's
+// shell must not change a lab.
 func loadComposeProject(ctx context.Context, template tmpl.Template, templatesPath, flag string) (*types.Project, error) {
 	findCompose := template.DockerComposePath
 	if template.Dir == "" {
@@ -108,6 +109,16 @@ func loadComposeProject(ctx context.Context, template tmpl.Template, templatesPa
 		// It drops the ID without an error when the map is nil.
 		serviceCopy.CustomLabels = types.Labels{}
 		serviceCopy.Ports = bindLoopback(serviceCopy.Ports)
+		if flag != "" && serviceCopy.Build != nil {
+			// The XBOW benchmarks build with "--build-arg FLAG=...", which reaches a
+			// Dockerfile also when its service lists no build argument.
+			if serviceCopy.Build.Args == nil {
+				serviceCopy.Build.Args = types.MappingWithEquals{}
+			}
+			if _, set := serviceCopy.Build.Args["FLAG"]; !set {
+				serviceCopy.Build.Args["FLAG"] = &flag
+			}
+		}
 		updatedServices[name] = serviceCopy
 	}
 	project.Services = updatedServices
