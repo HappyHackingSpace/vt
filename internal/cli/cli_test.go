@@ -16,6 +16,7 @@ import (
 
 	"github.com/happyhackingspace/vt/internal/app"
 	"github.com/happyhackingspace/vt/internal/ui"
+	"github.com/happyhackingspace/vt/pkg/provider"
 	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -130,9 +131,11 @@ func TestVerbosityIsChecked(t *testing.T) {
 // the output of a command: "vt inspect --id x > file" must give a clean file.
 func TestStdoutHoldsOnlyData(t *testing.T) {
 	out := captureStdout(t, func() {
-		root := newRoot(t, &fakeProvider{})
+		fake := &fakeProvider{deployments: []provider.ListDeployment{{TemplateID: "vt-a"}}}
+		root := newRoot(t, fake)
 		root.SetArgs([]string{"playbook", "stop", "--id", "vt-pb-1"})
 		assert.NoError(t, root.Execute())
+		fake.deployments = nil
 		root.SetArgs([]string{"inspect", "--id", "vt-a"})
 		assert.NoError(t, root.Execute())
 	})
@@ -171,7 +174,7 @@ func TestCommandsReturnErrors(t *testing.T) {
 		"start unknown":       {fakeProvider{}, []string{"start", "--id", "vt-b"}, "vt-b not found"},
 		"stop":                {fakeProvider{stopErr: down}, []string{"stop", "--id", "vt-a"}, "daemon is down"},
 		"playbook run":        {fakeProvider{}, []string{"playbook", "run", "--id", "vt-pb-1"}, "failed templates: vt-missing"},
-		"playbook stop":       {fakeProvider{stopErr: down}, []string{"playbook", "stop", "--id", "vt-pb-1"}, "failed templates: vt-a, vt-missing"},
+		"playbook stop":       {fakeProvider{stopErr: down, deployments: []provider.ListDeployment{{TemplateID: "vt-a"}}}, []string{"playbook", "stop", "--id", "vt-pb-1"}, "failed templates: vt-a"},
 		"list and update":     {fakeProvider{}, []string{"template", "--list", "--update"}, "none of the others can be"},
 		"filter without list": {fakeProvider{}, []string{"template", "--filter", "x"}, "--filter can only be used with --list"},
 		"empty filter":        {fakeProvider{}, []string{"template", "--filter="}, "--filter can only be used with --list"},

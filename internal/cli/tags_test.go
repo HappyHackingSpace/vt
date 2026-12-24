@@ -244,3 +244,29 @@ func TestPlaybookRunPrintsAddresses(t *testing.T) {
 	out := captureStdout(t, func() { assert.ErrorContains(t, root.Execute(), "failed templates: vt-missing") })
 	assert.Contains(t, out, address)
 }
+
+// TestPlaybookRunSkipsRunningLabs checks that a playbook leaves a lab that
+// runs as it is, like start --tags does, and does not count it as failed.
+func TestPlaybookRunSkipsRunningLabs(t *testing.T) {
+	fake := &fakeProvider{deployments: []provider.ListDeployment{{TemplateID: "vt-a", Status: "running"}}}
+	root := newRoot(t, fake)
+	root.SetArgs([]string{"playbook", "run", "--id", "vt-pb-1"})
+	captureStdout(t, func() { assert.EqualError(t, root.Execute(), "failed templates: vt-missing") })
+	assert.Empty(t, fake.started)
+}
+
+// TestPlaybookStopSkipsStoppedLabs checks that a playbook stops the labs that
+// are deployed, also one that exited, and does not count the others as failed.
+func TestPlaybookStopSkipsStoppedLabs(t *testing.T) {
+	fake := &fakeProvider{deployments: []provider.ListDeployment{{TemplateID: "vt-a", Status: "exited"}}}
+	root := newRoot(t, fake)
+	root.SetArgs([]string{"playbook", "stop", "--id", "vt-pb-1"})
+	require.NoError(t, root.Execute())
+	assert.Equal(t, []string{"vt-a"}, fake.stopped)
+
+	fake = &fakeProvider{}
+	root = newRoot(t, fake)
+	root.SetArgs([]string{"playbook", "stop", "--id", "vt-pb-1"})
+	assert.EqualError(t, root.Execute(), "no template of playbook 'vt-pb-1' is deployed")
+	assert.Empty(t, fake.stopped)
+}
