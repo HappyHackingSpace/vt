@@ -55,7 +55,7 @@ providers: {docker-compose: {path: docker-compose.yaml}}
 	log.Logger = zerolog.New(&logs)
 	t.Cleanup(func() { log.Logger = old })
 
-	project, err := loadComposeProject(t.Context(), tmpl.Template{ID: id}, repo)
+	project, err := loadComposeProject(t.Context(), tmpl.Template{ID: id}, repo, "")
 	require.NoError(t, err)
 	return project, logs.String()
 }
@@ -67,9 +67,47 @@ func TestLoadComposeProjectUsesTheLoadedTemplate(t *testing.T) {
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "lab.yaml"), []byte("services: {web: {image: busybox}}"), 0o600))
 	project, err := loadComposeProject(t.Context(), tmpl.Template{
 		ID: "vt-x", Dir: dir, Providers: map[string]tmpl.ProviderConfig{tmpl.DockerComposeProvider: {Path: "lab.yaml"}},
-	}, t.TempDir())
+	}, t.TempDir(), "")
 	require.NoError(t, err)
 	assert.Equal(t, []string{"web"}, project.ServiceNames())
+}
+
+// TestLoadComposeProjectGivesTheFlag checks the three ways a lab reads FLAG: a
+// build argument without a value, an environment entry without a value, and
+// ${FLAG}. A FLAG of the user's shell never reaches a lab.
+func TestLoadComposeProjectGivesTheFlag(t *testing.T) {
+	t.Setenv("FLAG", "from-the-shell")
+	dir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "lab.yaml"), []byte(`services:
+  web:
+    build:
+      context: .
+      args: [FLAG]
+    environment:
+      - FLAG
+      - BANNER=${FLAG:-none}
+`), 0o600))
+	template := tmpl.Template{
+		ID: "vt-x", Dir: dir, Providers: map[string]tmpl.ProviderConfig{tmpl.DockerComposeProvider: {Path: "lab.yaml"}},
+	}
+
+	project, err := loadComposeProject(t.Context(), template, t.TempDir(), "FLAG{0123}")
+	require.NoError(t, err)
+	assert.Equal(t, "FLAG{0123}", project.Environment["FLAG"])
+	web := project.Services["web"]
+	require.NotNil(t, web.Environment["FLAG"])
+	assert.Equal(t, "FLAG{0123}", *web.Environment["FLAG"])
+	assert.Equal(t, "FLAG{0123}", *web.Environment["BANNER"])
+	require.NotNil(t, web.Build.Args["FLAG"])
+	assert.Equal(t, "FLAG{0123}", *web.Build.Args["FLAG"])
+
+	project, err = loadComposeProject(t.Context(), template, t.TempDir(), "")
+	require.NoError(t, err)
+	assert.NotContains(t, project.Environment, "FLAG")
+	assert.Equal(t, "none", *project.Services["web"].Environment["BANNER"])
+	if value := project.Services["web"].Environment["FLAG"]; value != nil {
+		assert.NotEqual(t, "from-the-shell", *value)
+	}
 }
 
 // TestLoadComposeProjectBindsLoopback checks the safety rule on the path that

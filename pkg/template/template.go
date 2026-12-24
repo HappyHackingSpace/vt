@@ -22,6 +22,8 @@ type Template struct {
 	Remediation     []string                  `yaml:"remediation"`
 	Providers       map[string]ProviderConfig `yaml:"providers" jsonschema:"required,minProperties=1"`
 	PostInstall     []string                  `yaml:"post-install"`
+	// Flag is set when the lab hides a flag for the learner to find.
+	Flag *Flag `yaml:"flag"`
 	// Dir is the directory that the template was loaded from. It is empty for a
 	// template that did not come from LoadRepo.
 	Dir string `yaml:"-"`
@@ -45,6 +47,13 @@ type Info struct {
 	Difficulty string   `yaml:"difficulty"`
 	Tags       []string `yaml:"tags" jsonschema:"required,minItems=1"`
 	References []string `yaml:"references"`
+}
+
+// Flag tells the learner that the lab hides a flag. vt gives every lab its flag
+// as FLAG, and "vt submit" checks a flag only for a lab that has this field.
+type Flag struct {
+	// Location is a hint where the flag is: a path in the lab, "env", "database" or "source".
+	Location string `yaml:"location" jsonschema:"required,minLength=1"`
 }
 
 // ProviderConfig contains configuration for a specific provider.
@@ -79,6 +88,7 @@ func (t Template) Fields() [][2]string {
 		{"Author", t.Info.Author},
 		{"Type", t.Info.Type},
 		{"Difficulty", t.Info.Difficulty},
+		{"Goal", t.goal()},
 		{"Targets", formatList(t.Info.Targets)},
 		{"Affected Versions", formatList(t.Info.AffectedVersions)},
 		{"Fixed Version", t.Info.FixedVersion},
@@ -95,6 +105,14 @@ func (t Template) Fields() [][2]string {
 		{"Providers", formatProviders(t.Providers)},
 		{"Post Install", formatList(t.PostInstall)},
 	}
+}
+
+// goal is the task of a lab that hides a flag, and empty for any other lab.
+func (t Template) goal() string {
+	if t.Flag == nil {
+		return ""
+	}
+	return "capture the flag (" + t.Flag.Location + ")"
 }
 
 // GetByID retrieves a template by its ID from the given templates map.

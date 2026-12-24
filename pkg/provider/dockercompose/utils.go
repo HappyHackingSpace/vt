@@ -47,7 +47,10 @@ func closeDockerCLI(dockerCli command.Cli) {
 	}
 }
 
-func loadComposeProject(ctx context.Context, template tmpl.Template, templatesPath string) (*types.Project, error) {
+// loadComposeProject reads the compose file of template. A flag that is not
+// empty is FLAG for the interpolation and the build arguments. The rest of the
+// environment stays out: a variable of the user's shell must not change a lab.
+func loadComposeProject(ctx context.Context, template tmpl.Template, templatesPath, flag string) (*types.Project, error) {
 	findCompose := template.DockerComposePath
 	if template.Dir == "" {
 		findCompose = func() (string, string, error) { return tmpl.GetDockerComposePath(template.ID, templatesPath) }
@@ -69,6 +72,9 @@ func loadComposeProject(ctx context.Context, template tmpl.Template, templatesPa
 		Environment: map[string]string{
 			"COMPOSE_PROJECT_NAME": projectName,
 		},
+	}
+	if flag != "" {
+		configDetails.Environment["FLAG"] = flag
 	}
 
 	project, err := loader.LoadWithContext(

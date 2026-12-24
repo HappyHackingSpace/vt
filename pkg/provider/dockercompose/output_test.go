@@ -2,6 +2,7 @@ package dockercompose
 
 import (
 	"bytes"
+	"context"
 	"fmt"
 	"strings"
 	"testing"
@@ -64,4 +65,28 @@ func TestStartOutputVerbose(t *testing.T) {
 	o.setStep("building")
 	writeLine(t, o, "Container web  Started")
 	assert.Equal(t, "Container web  Started\n", shown.String())
+}
+
+// TestStartOutputHidesTheFlag checks that the flag of a lab stays out of the
+// build output that vt shows: BuildKit names a step with the value of its build
+// argument, for example "RUN echo FLAG{...} > /flag".
+func TestStartOutputHidesTheFlag(t *testing.T) {
+	const flag = "FLAG{0123456789abcdef0123456789abcdef}"
+	for name, o := range map[string]*startOutput{
+		"verbose": {verbose: true},
+		"live":    {live: true, width: 200},
+		"quiet":   {},
+	} {
+		var shown bytes.Buffer
+		o.out = &shown
+		o.hide(flag)
+		writeLine(t, o, "#7 [7/8] RUN echo -n "+flag+" > /app/FLAG.txt")
+		o.printTail()
+		assert.Contains(t, shown.String(), "RUN echo -n FLAG{...} > /app/FLAG.txt", name)
+		assert.NotContains(t, shown.String(), flag, name)
+	}
+
+	err := hiddenError{fmt.Errorf("failed to solve: %w: RUN echo %s", context.Canceled, flag), flag}
+	assert.Equal(t, "failed to solve: context canceled: RUN echo FLAG{...}", err.Error())
+	assert.ErrorIs(t, err, context.Canceled, "the error stays the same for the callers")
 }

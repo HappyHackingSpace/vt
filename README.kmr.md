@@ -39,10 +39,13 @@ vt inspect --id vt-juice-shop  # read its details and see if it runs
 vt start --id vt-juice-shop    # start it and print its address
 vt ps                          # see what runs and where it listens
 vt logs --id vt-juice-shop     # read its last log lines
+vt submit vt-xbow-022 --value 'FLAG{...}'  # check the flag you found
 vt stop --id vt-juice-shop     # remove it and its data
 ```
 
 Xebitandina yekem [şablonan](https://github.com/HappyHackingSpace/vt-templates) li `~/.local/share/vt/templates` dadixe, an jî dema ku ew guherbar diyar be li `$XDG_DATA_HOME/vt/templates`. Sazkirineke ku `~/vt-templates` hebe wê diparêze. `vt logs` û `vt inspect` bê `--id` bicîhkirinan rêz dikin û fermana din a ku divê were nivîsandin çap dikin. Port tenê li ser `127.0.0.1` guhdarî dikin. Labeke ku dikare bigihîje hosta te, mînak bi containereke îmtiyazdar, bi hişyariyekê dest pê dike. Rojê carekê `vt list` û `vt start` li releaseeke nû ya vt û labên nû kontrol dikin, û li stderr agahdariyekê çap dikin. Ji bo girtina kontrolê `VT_NO_UPDATE_NOTIFIER=1` diyar bike. Kontrol di CIyê de an dema stderr ne termînal be naxebite.
+
+Labeke ku `vt inspect` jê re armancekê nîşan dide alayekê (flag) vedişêre. vt alaya her labê wekî `FLAG` dide wê, ji bo buildê û di pela compose de, û `vt submit` ji te re dibêje ka ya te rast e an na. Al ji mifteyeke rasthatî tên ku vt di bikaranîna yekem de li `~/.local/state/vt/flag-key` çêdike, an jî dema ku ew guherbar diyar be di bin `$XDG_STATE_HOME/vt` de: heman lab di her destpêkirinê de heman alayê digire, û li ser her makîneyeke din alayeke din. vt tu carî alayekê çap nake. Ji bo alayên nû mifteyê jê bibe.
 
 ## Belge
 

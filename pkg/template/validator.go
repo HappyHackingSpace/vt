@@ -45,6 +45,10 @@ func (template Template) Validate() error {
 		return infoError
 	}
 
+	if template.Flag != nil && template.Flag.Location == "" {
+		return fmt.Errorf("template '%s': flag.location can not be empty", template.ID)
+	}
+
 	return nil
 }
 

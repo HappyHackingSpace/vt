@@ -32,12 +32,27 @@ type DockerCompose struct {
 	templatesPath string
 	// stderr is where a start reports its progress.
 	stderr io.Writer
+	// flag returns the flag of a lab. Without it, a lab gets no FLAG.
+	flag func(templateID string) (string, error)
+}
+
+// Option changes how a DockerCompose provider works.
+type Option func(*DockerCompose)
+
+// WithFlag gives every lab that starts the value of flag as FLAG: as a build
+// argument, and for ${FLAG} and "environment: [FLAG]" in its compose file.
+func WithFlag(flag func(templateID string) (string, error)) Option {
+	return func(d *DockerCompose) { d.flag = flag }
 }
 
 // NewDockerCompose creates a new DockerCompose provider that reads the
 // compose files from the templates repository at templatesPath.
-func NewDockerCompose(templatesPath string) *DockerCompose {
-	return &DockerCompose{templatesPath: templatesPath, stderr: os.Stderr}
+func NewDockerCompose(templatesPath string, options ...Option) *DockerCompose {
+	d := &DockerCompose{templatesPath: templatesPath, stderr: os.Stderr}
+	for _, option := range options {
+		option(d)
+	}
+	return d
 }
 
 // Name returns the provider name.
@@ -75,7 +90,14 @@ func (d *DockerCompose) Start(ctx context.Context, template *tmpl.Template) erro
 		return fmt.Errorf("already running: run 'vt stop --id %s' first to reset it", template.ID)
 	}
 
-	project, err := loadComposeProject(ctx, *template, d.templatesPath)
+	var flag string
+	if d.flag != nil {
+		if flag, err = d.flag(template.ID); err != nil {
+			return err
+		}
+		output.hide(flag)
+	}
+	project, err := loadComposeProject(ctx, *template, d.templatesPath, flag)
 	if err != nil {
 		return err
 	}
@@ -86,6 +108,9 @@ func (d *DockerCompose) Start(ctx context.Context, template *tmpl.Template) erro
 	}
 
 	created, err := runComposeUp(ctx, dockerCli, project, output)
+	if err != nil && flag != "" {
+		err = hiddenError{err, flag}
+	}
 	if err != nil && ctx.Err() == nil {
 		output.done()
 		log.Error().Msg("start failed, the last lines of its output:")

@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/go-git/go-git/v5"
+	"github.com/happyhackingspace/vt/internal/app"
 	"github.com/happyhackingspace/vt/internal/banner"
 	"github.com/happyhackingspace/vt/internal/logger"
 )
@@ -69,15 +70,7 @@ func (c *CLI) startNotice(ctx context.Context, annotations map[string]string) <-
 // vt/update-check in XDG_STATE_HOME, which is ~/.local/state when the variable
 // is not set. It is empty when the home directory is unknown.
 func statePath() string {
-	stateHome := os.Getenv("XDG_STATE_HOME")
-	if !filepath.IsAbs(stateHome) {
-		home, err := os.UserHomeDir()
-		if err != nil {
-			return ""
-		}
-		stateHome = filepath.Join(home, ".local", "state")
-	}
-	return filepath.Join(stateHome, "vt", "update-check")
+	return app.StatePath("update-check")
 }
 
 // checkDue reports whether the last check, the time path changed, is
