@@ -8,6 +8,7 @@ import (
 
 	"github.com/rs/zerolog"
 	"github.com/rs/zerolog/log"
+	"golang.org/x/term"
 )
 
 // Config holds logger configuration options.
@@ -29,10 +30,10 @@ func DefaultConfig() *Config {
 	}
 }
 
-// IsTerminal reports whether file is a terminal and not a regular file or a pipe.
+// IsTerminal reports whether file is a terminal and not a regular file, a pipe
+// or the null device, which is a character device like a terminal.
 func IsTerminal(file *os.File) bool {
-	info, err := file.Stat()
-	return err == nil && info.Mode()&os.ModeCharDevice != 0
+	return term.IsTerminal(int(file.Fd())) // #nosec G115 -- a file descriptor fits an int
 }
 
 // New creates a new zerolog.Logger with the given configuration.
