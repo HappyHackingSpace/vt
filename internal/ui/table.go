@@ -77,7 +77,7 @@ func wrapLines(s string, width int) string {
 	for i, line := range lines {
 		words := strings.TrimLeft(line, " ")
 		indent := line[:len(line)-len(words)]
-		if width-len(indent) < minWrap {
+		if len(indent) > width/2 { // too little room for the words
 			words, indent = line, ""
 		}
 		wrapped := text.WrapSoft(words, width-len(indent))

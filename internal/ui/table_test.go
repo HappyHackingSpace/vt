@@ -80,4 +80,11 @@ func TestDetailsKeepsTheIndent(t *testing.T) {
           1. Send the file to the upload
           page
           2. Open it`, out)
+
+	// The longest label of "vt inspect" on a narrow terminal.
+	out = DetailsWidth(Style{}, 40, [2]string{"Vulnerabilities", "Finding\n  1. Send the file to the page\n  2. Open it"})
+	assert.Equal(t, `  Vulnerabilities  Finding
+                     1. Send the file to
+                     the page
+                     2. Open it`, out)
 }
