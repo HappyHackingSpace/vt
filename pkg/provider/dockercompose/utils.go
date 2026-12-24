@@ -38,8 +38,9 @@ func createDockerCLI(options ...command.CLIOption) (command.Cli, error) {
 	return dockerCli, nil
 }
 
-// closeDockerCLI closes the connection to Docker. The screen lists the
-// deployments every few seconds, and each call opens a connection of its own.
+// closeDockerCLI closes the connection to Docker. Each call of the provider
+// opens a connection of its own: the screen lists the deployments every few
+// seconds, and a playbook starts one lab after the other.
 func closeDockerCLI(dockerCli command.Cli) {
 	if err := dockerCli.Client().Close(); err != nil {
 		log.Debug().Err(err).Msg("cannot close the connection to Docker")
