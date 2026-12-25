@@ -89,6 +89,10 @@ func loadComposeProject(ctx context.Context, template tmpl.Template, templatesPa
 		},
 	)
 	if err != nil {
+		if flag != "" {
+			// A FLAG that Compose rejects, for example in a port, is quoted in the error.
+			err = hiddenError{err, flag}
+		}
 		return nil, err
 	}
 
@@ -111,13 +115,12 @@ func loadComposeProject(ctx context.Context, template tmpl.Template, templatesPa
 		serviceCopy.Ports = bindLoopback(serviceCopy.Ports)
 		if flag != "" && serviceCopy.Build != nil {
 			// The XBOW benchmarks build with "--build-arg FLAG=...", which reaches a
-			// Dockerfile also when its service lists no build argument.
+			// Dockerfile also when its service lists no build argument. A FLAG of
+			// the template's own would hide a flag that vt submit never accepts.
 			if serviceCopy.Build.Args == nil {
 				serviceCopy.Build.Args = types.MappingWithEquals{}
 			}
-			if _, set := serviceCopy.Build.Args["FLAG"]; !set {
-				serviceCopy.Build.Args["FLAG"] = &flag
-			}
+			serviceCopy.Build.Args["FLAG"] = &flag
 		}
 		updatedServices[name] = serviceCopy
 	}
@@ -125,7 +128,11 @@ func loadComposeProject(ctx context.Context, template tmpl.Template, templatesPa
 
 	for _, name := range slices.Sorted(maps.Keys(project.Services)) {
 		for _, access := range hostAccess(project.Services[name], workingDir) {
-			log.Warn().Msgf("%s: service %s %s", template.ID, name, access)
+			warning := fmt.Sprintf("%s: service %s %s", template.ID, name, access)
+			if flag != "" {
+				warning = strings.ReplaceAll(warning, flag, hiddenFlag)
+			}
+			log.Warn().Msg(warning)
 		}
 	}
 

@@ -90,11 +90,11 @@ func (d *DockerCompose) Start(ctx context.Context, template *tmpl.Template) erro
 		return fmt.Errorf("already running: run 'vt stop --id %s' first to reset it", template.ID)
 	}
 
-	var flag string
-	if d.flag != nil {
-		if flag, err = d.flag(template.ID); err != nil {
-			return err
-		}
+	flag, err := labFlag(template, d.flag)
+	if err != nil {
+		return err
+	}
+	if flag != "" {
 		output.hide(flag)
 	}
 	project, err := loadComposeProject(ctx, *template, d.templatesPath, flag)
@@ -309,3 +309,17 @@ func (l *logLines) Log(container, message string) {
 func (l *logLines) Err(container, message string) { l.Log(container, message) }
 
 func (l *logLines) Status(string, string) {}
+
+// labFlag returns the flag of the lab. A lab that declares no flag still starts
+// when the key cannot be made, without a flag, as it did before vt had flags.
+func labFlag(template *tmpl.Template, flagFor func(string) (string, error)) (string, error) {
+	if flagFor == nil {
+		return "", nil
+	}
+	flag, err := flagFor(template.ID)
+	if err != nil && template.Flag == nil {
+		log.Warn().Msgf("%s: starting without a flag: %v", template.ID, err)
+		return "", nil
+	}
+	return flag, err
+}

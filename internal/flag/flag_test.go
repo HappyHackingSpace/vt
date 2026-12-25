@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"sync"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -87,4 +88,24 @@ func TestCheck(t *testing.T) {
 	wrongLab, err := store.Check("vt-other", value)
 	require.NoError(t, err)
 	assert.False(t, wrongLab, "the flag of one lab is wrong for another")
+}
+
+// TestFirstUseByManyCommands checks that commands which start labs at once all
+// end up with the same whole key.
+func TestFirstUseByManyCommands(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "vt", "flag-key")
+	values := make([]string, 16)
+	errs := make([]error, len(values))
+	var wg sync.WaitGroup
+	for i := range values {
+		wg.Go(func() { values[i], errs[i] = NewStore(path).Value("vt-lab") })
+	}
+	wg.Wait()
+	for i := range values {
+		require.NoError(t, errs[i])
+		assert.Equal(t, values[0], values[i])
+	}
+	entries, err := os.ReadDir(filepath.Dir(path))
+	require.NoError(t, err)
+	assert.Len(t, entries, 1, "no temporary key file is left behind")
 }

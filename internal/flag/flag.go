@@ -79,20 +79,23 @@ func (s *Store) create() ([]byte, error) {
 	if err := os.MkdirAll(filepath.Dir(s.path), 0o700); err != nil {
 		return nil, fmt.Errorf("cannot make the folder of the flag key: %w", err)
 	}
-	// O_EXCL: when two commands start a lab at once, the second one reads the
-	// key of the first instead of replacing it.
-	file, err := os.OpenFile(s.path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
-	if errors.Is(err, fs.ErrExist) {
-		return s.key()
-	}
+	// CreateTemp makes the file readable by its owner only.
+	file, err := os.CreateTemp(filepath.Dir(s.path), ".flag-key-*")
 	if err != nil {
 		return nil, fmt.Errorf("cannot make the flag key: %w", err)
 	}
 	_, err = file.Write(key)
 	err = errors.Join(err, file.Close())
+	if err == nil {
+		// Link publishes the whole key at once, so another command never reads a
+		// part of it, and fails when another command published its key first.
+		err = os.Link(file.Name(), s.path)
+	}
+	err = errors.Join(err, os.Remove(file.Name()))
+	if errors.Is(err, fs.ErrExist) {
+		return s.key()
+	}
 	if err != nil {
-		// A part of a key would make every later start fail.
-		err = errors.Join(err, os.Remove(s.path))
 		return nil, fmt.Errorf("cannot write the flag key: %w", err)
 	}
 	return key, nil
