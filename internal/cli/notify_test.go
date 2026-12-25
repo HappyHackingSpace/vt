@@ -186,5 +186,7 @@ func TestUpdateNotice(t *testing.T) {
 	_, stderr, err = execute("start --id vt-nope")
 	require.Error(t, err)
 	assert.NotContains(t, stderr, "available", "a failed command shows no notice")
-	assert.Equal(t, int32(3), requests.Load(), "list, then start and the failed start a day later")
+	// The check runs in the background, and the failed start returns before it does.
+	assert.Eventually(t, func() bool { return requests.Load() == 3 }, checkTimeout, 10*time.Millisecond,
+		"list, then start and the failed start a day later")
 }
