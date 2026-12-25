@@ -9,7 +9,9 @@ import (
 
 	"github.com/happyhackingspace/vt/internal/app"
 	"github.com/happyhackingspace/vt/internal/cli"
+	"github.com/happyhackingspace/vt/internal/flag"
 	"github.com/happyhackingspace/vt/internal/logger"
+	"github.com/happyhackingspace/vt/pkg/provider/dockercompose"
 	"github.com/happyhackingspace/vt/pkg/provider/registry"
 	"github.com/rs/zerolog/log"
 )
@@ -20,7 +22,8 @@ func main() {
 	appLogger := logger.NewWithLevel(cfg.LogLevel)
 	logger.SetGlobal(appLogger)
 
-	application := app.NewApp(registry.NewProviders(cfg.TemplatesPath), cfg)
+	flags := flag.NewStore(cfg.FlagKeyPath)
+	application := app.NewApp(registry.NewProviders(cfg.TemplatesPath, dockercompose.WithFlag(flags.Value)), cfg)
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	// The first signal cancels the command, which then cleans up. The second one

@@ -7,9 +7,10 @@ import (
 )
 
 // NewProviders creates and returns a map of all available providers. They read
-// the templates from templatesPath.
-func NewProviders(templatesPath string) map[string]provider.Provider {
-	compose := dockercompose.NewDockerCompose(templatesPath)
+// the templates from templatesPath. The options apply to the docker-compose
+// provider.
+func NewProviders(templatesPath string, options ...dockercompose.Option) map[string]provider.Provider {
+	compose := dockercompose.NewDockerCompose(templatesPath, options...)
 	return map[string]provider.Provider{compose.Name(): compose}
 }
 

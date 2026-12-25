@@ -2,6 +2,7 @@ package dockercompose
 
 import (
 	"bytes"
+	"errors"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -55,7 +56,7 @@ providers: {docker-compose: {path: docker-compose.yaml}}
 	log.Logger = zerolog.New(&logs)
 	t.Cleanup(func() { log.Logger = old })
 
-	project, err := loadComposeProject(t.Context(), tmpl.Template{ID: id}, repo)
+	project, err := loadComposeProject(t.Context(), tmpl.Template{ID: id}, repo, "")
 	require.NoError(t, err)
 	return project, logs.String()
 }
@@ -67,9 +68,79 @@ func TestLoadComposeProjectUsesTheLoadedTemplate(t *testing.T) {
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "lab.yaml"), []byte("services: {web: {image: busybox}}"), 0o600))
 	project, err := loadComposeProject(t.Context(), tmpl.Template{
 		ID: "vt-x", Dir: dir, Providers: map[string]tmpl.ProviderConfig{tmpl.DockerComposeProvider: {Path: "lab.yaml"}},
-	}, t.TempDir())
+	}, t.TempDir(), "")
 	require.NoError(t, err)
 	assert.Equal(t, []string{"web"}, project.ServiceNames())
+}
+
+// TestLoadComposeProjectGivesTheFlagToEveryBuild checks the upstream behaviour
+// of the XBOW benchmarks, which build with "--build-arg FLAG=...": a Dockerfile
+// reads ARG FLAG also when its service lists no build argument.
+func TestLoadComposeProjectGivesTheFlagToEveryBuild(t *testing.T) {
+	dir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "lab.yaml"), []byte(`services:
+  web:
+    build: ./app
+  api:
+    build:
+      context: ./api
+      args: {FLAG: chosen-by-the-template, OTHER: x}
+  db:
+    image: busybox
+`), 0o600))
+	template := tmpl.Template{
+		ID: "vt-x", Dir: dir, Providers: map[string]tmpl.ProviderConfig{tmpl.DockerComposeProvider: {Path: "lab.yaml"}},
+	}
+
+	project, err := loadComposeProject(t.Context(), template, t.TempDir(), "FLAG{0123}")
+	require.NoError(t, err)
+	require.NotNil(t, project.Services["web"].Build.Args["FLAG"])
+	assert.Equal(t, "FLAG{0123}", *project.Services["web"].Build.Args["FLAG"])
+	assert.Equal(t, "FLAG{0123}", *project.Services["api"].Build.Args["FLAG"], "the derived flag wins over the template's own")
+	assert.Equal(t, "x", *project.Services["api"].Build.Args["OTHER"])
+	assert.Nil(t, project.Services["db"].Build, "a service that builds nothing gets no build")
+
+	project, err = loadComposeProject(t.Context(), template, t.TempDir(), "")
+	require.NoError(t, err)
+	assert.NotContains(t, project.Services["web"].Build.Args, "FLAG")
+}
+
+// TestLoadComposeProjectGivesTheFlag checks the three ways a lab reads FLAG: a
+// build argument without a value, an environment entry without a value, and
+// ${FLAG}. A FLAG of the user's shell never reaches a lab.
+func TestLoadComposeProjectGivesTheFlag(t *testing.T) {
+	t.Setenv("FLAG", "from-the-shell")
+	dir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "lab.yaml"), []byte(`services:
+  web:
+    build:
+      context: .
+      args: [FLAG]
+    environment:
+      - FLAG
+      - BANNER=${FLAG:-none}
+`), 0o600))
+	template := tmpl.Template{
+		ID: "vt-x", Dir: dir, Providers: map[string]tmpl.ProviderConfig{tmpl.DockerComposeProvider: {Path: "lab.yaml"}},
+	}
+
+	project, err := loadComposeProject(t.Context(), template, t.TempDir(), "FLAG{0123}")
+	require.NoError(t, err)
+	assert.Equal(t, "FLAG{0123}", project.Environment["FLAG"])
+	web := project.Services["web"]
+	require.NotNil(t, web.Environment["FLAG"])
+	assert.Equal(t, "FLAG{0123}", *web.Environment["FLAG"])
+	assert.Equal(t, "FLAG{0123}", *web.Environment["BANNER"])
+	require.NotNil(t, web.Build.Args["FLAG"])
+	assert.Equal(t, "FLAG{0123}", *web.Build.Args["FLAG"])
+
+	project, err = loadComposeProject(t.Context(), template, t.TempDir(), "")
+	require.NoError(t, err)
+	assert.NotContains(t, project.Environment, "FLAG")
+	assert.Equal(t, "none", *project.Services["web"].Environment["BANNER"])
+	if value := project.Services["web"].Environment["FLAG"]; value != nil {
+		assert.NotEqual(t, "from-the-shell", *value)
+	}
 }
 
 // TestLoadComposeProjectBindsLoopback checks the safety rule on the path that
@@ -182,4 +253,52 @@ func symlink(t *testing.T, target, link string) {
 		t.Skipf("cannot make a symbolic link: %v", err)
 	}
 	require.NoError(t, err)
+}
+
+// TestLoadComposeProjectHidesTheFlag checks that the flag never reaches an error
+// or a warning when a template puts it where Compose quotes it.
+func TestLoadComposeProjectHidesTheFlag(t *testing.T) {
+	const secret = "FLAG{0123456789abcdef}"
+	load := func(compose string) (string, error) {
+		dir := t.TempDir()
+		require.NoError(t, os.WriteFile(filepath.Join(dir, "lab.yaml"), []byte(compose), 0o600))
+		template := tmpl.Template{
+			ID: "vt-x", Dir: dir, Providers: map[string]tmpl.ProviderConfig{tmpl.DockerComposeProvider: {Path: "lab.yaml"}},
+		}
+		var logs bytes.Buffer
+		old := log.Logger
+		log.Logger = zerolog.New(&logs)
+		t.Cleanup(func() { log.Logger = old })
+		_, err := loadComposeProject(t.Context(), template, t.TempDir(), secret)
+		return logs.String(), err
+	}
+
+	_, err := load("services:\n  web:\n    image: busybox\n    ports: [\"${FLAG}:80\"]\n")
+	require.Error(t, err)
+	assert.NotContains(t, err.Error(), "0123456789abcdef")
+
+	logs, err := load("services:\n  web:\n    image: busybox\n    volumes: [\"/opt/${FLAG}:/flag\"]\n")
+	require.NoError(t, err)
+	assert.Contains(t, logs, "from the host")
+	assert.NotContains(t, logs, "0123456789abcdef")
+}
+
+// TestLabFlag checks that only a lab that declares a flag needs the flag key.
+func TestLabFlag(t *testing.T) {
+	broken := func(string) (string, error) { return "", errors.New("no key") }
+
+	flag, err := labFlag(&tmpl.Template{ID: "vt-plain"}, broken)
+	require.NoError(t, err)
+	assert.Empty(t, flag)
+
+	_, err = labFlag(&tmpl.Template{ID: "vt-flagged", Flag: &tmpl.Flag{Location: "/flag"}}, broken)
+	require.Error(t, err)
+
+	flag, err = labFlag(&tmpl.Template{ID: "vt-plain"}, func(id string) (string, error) { return "FLAG{" + id + "}", nil })
+	require.NoError(t, err)
+	assert.Equal(t, "FLAG{vt-plain}", flag)
+
+	flag, err = labFlag(&tmpl.Template{ID: "vt-plain"}, nil)
+	require.NoError(t, err)
+	assert.Empty(t, flag)
 }
