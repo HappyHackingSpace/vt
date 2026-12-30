@@ -31,6 +31,7 @@ For these rules, the schema and the loader give the same answer.
 | `info.name`, `info.author` and `info.type` are required and not empty. | `Info.Validate` | `no name`, `empty name`, and the same for the other fields |
 | `info.targets` and `info.tags` are required and have one item or more. | `Info.Validate` | `no targets`, `empty targets`, `no tags`, `empty tags` |
 | Each provider has a `path` that ends with `.yaml` or `.yml`. | `ProviderConfig.Validate` | `no path`, `path is not YAML` |
+| A `flag`, when the template has one, has a `location` that is not empty. | `Template.Validate` | `a flag`, `flag without location`, `empty flag location` |
 | A list field holds a list, and a map field holds a map. | YAML decoder | `tags as text`, `remediation as text`, `poc as a list` |
 | Unknown fields are accepted. | `Schema()`, YAML decoder | `unknown field` |
 

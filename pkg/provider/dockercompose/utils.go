@@ -47,7 +47,11 @@ func closeDockerCLI(dockerCli command.Cli) {
 	}
 }
 
-func loadComposeProject(ctx context.Context, template tmpl.Template, templatesPath string) (*types.Project, error) {
+// loadComposeProject reads the compose file of template. A flag that is not
+// empty is FLAG for the interpolation, and a build argument of every service
+// that builds. The rest of the environment stays out: a variable of the user's
+// shell must not change a lab.
+func loadComposeProject(ctx context.Context, template tmpl.Template, templatesPath, flag string) (*types.Project, error) {
 	findCompose := template.DockerComposePath
 	if template.Dir == "" {
 		findCompose = func() (string, string, error) { return tmpl.GetDockerComposePath(template.ID, templatesPath) }
@@ -70,6 +74,9 @@ func loadComposeProject(ctx context.Context, template tmpl.Template, templatesPa
 			"COMPOSE_PROJECT_NAME": projectName,
 		},
 	}
+	if flag != "" {
+		configDetails.Environment["FLAG"] = flag
+	}
 
 	project, err := loader.LoadWithContext(
 		ctx,
@@ -82,6 +89,10 @@ func loadComposeProject(ctx context.Context, template tmpl.Template, templatesPa
 		},
 	)
 	if err != nil {
+		if flag != "" {
+			// A FLAG that Compose rejects, for example in a port, is quoted in the error.
+			err = hiddenError{err, flag}
+		}
 		return nil, err
 	}
 
@@ -102,13 +113,26 @@ func loadComposeProject(ctx context.Context, template tmpl.Template, templatesPa
 		// It drops the ID without an error when the map is nil.
 		serviceCopy.CustomLabels = types.Labels{}
 		serviceCopy.Ports = bindLoopback(serviceCopy.Ports)
+		if flag != "" && serviceCopy.Build != nil {
+			// The XBOW benchmarks build with "--build-arg FLAG=...", which reaches a
+			// Dockerfile also when its service lists no build argument. A FLAG of
+			// the template's own would hide a flag that vt submit never accepts.
+			if serviceCopy.Build.Args == nil {
+				serviceCopy.Build.Args = types.MappingWithEquals{}
+			}
+			serviceCopy.Build.Args["FLAG"] = &flag
+		}
 		updatedServices[name] = serviceCopy
 	}
 	project.Services = updatedServices
 
 	for _, name := range slices.Sorted(maps.Keys(project.Services)) {
 		for _, access := range hostAccess(project.Services[name], workingDir) {
-			log.Warn().Msgf("%s: service %s %s", template.ID, name, access)
+			warning := fmt.Sprintf("%s: service %s %s", template.ID, name, access)
+			if flag != "" {
+				warning = strings.ReplaceAll(warning, flag, hiddenFlag)
+			}
+			log.Warn().Msg(warning)
 		}
 	}
 

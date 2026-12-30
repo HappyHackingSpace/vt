@@ -14,7 +14,9 @@ import (
 // Config holds application configuration.
 type Config struct {
 	TemplatesPath string
-	LogLevel      string
+	// FlagKeyPath is the file that holds the key the flags of the labs come from.
+	FlagKeyPath string
+	LogLevel    string
 }
 
 // App is the dependency container for the application.
@@ -29,11 +31,27 @@ type App struct {
 // empty when the home directory is unknown: loading the templates is then an
 // error, and the commands that need no template still work.
 func DefaultConfig() *Config {
-	config := &Config{LogLevel: "info"}
+	config := &Config{LogLevel: "info", FlagKeyPath: StatePath("flag-key")}
 	if homeDir, err := os.UserHomeDir(); err == nil {
 		config.TemplatesPath = templatesPath(homeDir)
 	}
 	return config
+}
+
+// StatePath returns the file name in the vt folder of XDG_STATE_HOME, which is
+// ~/.local/state when the variable is not set. It is empty when the home
+// directory is unknown.
+func StatePath(name string) string {
+	stateHome := os.Getenv("XDG_STATE_HOME")
+	if !filepath.IsAbs(stateHome) {
+		// The XDG specification says to ignore a relative path.
+		home, err := os.UserHomeDir()
+		if err != nil {
+			return ""
+		}
+		stateHome = filepath.Join(home, ".local", "state")
+	}
+	return filepath.Join(stateHome, "vt", name)
 }
 
 // templatesPath returns where the templates repository lives. An install that

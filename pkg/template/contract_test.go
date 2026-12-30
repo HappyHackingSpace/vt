@@ -25,6 +25,9 @@ func fillTemplate(t *testing.T, value reflect.Value, name string) []string {
 		value.Set(reflect.ValueOf(map[string]ProviderConfig{name: {Path: "docker-compose.yaml"}}))
 	case Vulnerabilities: // TestFindingsAreShown checks them
 		return nil
+	case *Flag: // shown as the goal of the lab
+		value.Set(reflect.ValueOf(&Flag{Location: name + ".location"}))
+		return []string{"capture the flag (" + name + ".location)"}
 	default:
 		require.Equal(t, reflect.Struct, value.Kind(), "%s has a type that this test does not know: show it in Fields and add it here", name)
 		var names []string

@@ -111,7 +111,7 @@ Documentation: https://github.com/HappyHackingSpace/vt/wiki`,
 	completeFlag(c.rootCmd, "verbosity", func(*cobra.Command, string) []cobra.Completion { return logLevels })
 
 	c.addGroup("find", "Find a lab:", c.newListCommand(), c.newInspectCommand(), c.newUICommand())
-	c.addGroup("run", "Run a lab:", c.newStartCommand(), c.newPsCommand(), c.newLogsCommand(), c.newStopCommand())
+	c.addGroup("run", "Run a lab:", c.newStartCommand(), c.newPsCommand(), c.newLogsCommand(), c.newStopCommand(), c.newSubmitCommand())
 	c.addGroup("more", "More:", c.newPlaybookCommand(), c.newTemplateCommand())
 	c.rootCmd.SetHelpCommandGroupID("more")
 	c.rootCmd.SetCompletionCommandGroupID("more")

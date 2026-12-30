@@ -111,6 +111,8 @@ func TestSchemaAndLoaderAgree(t *testing.T) {
 			"  - {id: f1, name: SQL injection, cwe: CWE-89, method: POST, endpoint: /login," +
 			" param: username, location: body, auth_required: false, vulnerable: true, chain: [Log in]}\n", true},
 
+		"a flag": {valid + "flag: {location: /flag}\n", true},
+
 		"no id":                  {without("id: " + id + "\n"), false},
 		"no info":                {"id: " + id + "\nproviders: {docker-compose: {path: docker-compose.yaml}}\n", false},
 		"no providers":           {valid[:strings.Index(valid, "providers:")], false},
@@ -131,6 +133,8 @@ func TestSchemaAndLoaderAgree(t *testing.T) {
 		"providers has no value": {valid[:strings.Index(valid, "  docker-compose:")], false},
 		"path is not YAML":       {with("docker-compose.yaml", "run.sh"), false},
 		"tags as text":           {with("tags: [g]", "tags: g"), false},
+		"flag without location":  {valid + "flag: {}\n", false},
+		"empty flag location":    {valid + "flag: {location: \"\"}\n", false},
 		"remediation as text":    {valid + "remediation: text\n", false},
 		"poc as a list":          {valid + "poc: [a.yaml]\n", false},
 		"provider as text":       {with("\n    path: docker-compose.yaml", " docker-compose.yaml"), false},

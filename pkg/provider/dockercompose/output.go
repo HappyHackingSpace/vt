@@ -16,6 +16,9 @@ import (
 // tailLines is how many output lines a failed start shows.
 const tailLines = 20
 
+// hiddenFlag stands for the flag of a lab in what vt shows.
+const hiddenFlag = "FLAG{...}"
+
 // clearLine moves the cursor to the start of the line and erases the line.
 const clearLine = "\r\x1b[K"
 
@@ -33,6 +36,7 @@ type startOutput struct {
 	step    string
 	partial []byte
 	tail    []string
+	secret  string // the flag of the lab, which no line shows
 }
 
 // newStartOutput returns a startOutput that reports to out.
@@ -64,6 +68,9 @@ func (o *startOutput) Write(p []byte) (int, error) {
 		if line == "" {
 			continue
 		}
+		if o.secret != "" {
+			line = strings.ReplaceAll(line, o.secret, hiddenFlag)
+		}
 
 		o.tail = append(o.tail, line)
 		if len(o.tail) > tailLines {
@@ -77,6 +84,28 @@ func (o *startOutput) Write(p []byte) (int, error) {
 		}
 	}
 }
+
+// hide replaces secret with FLAG{...} in every line from now on. The build of a
+// lab names its steps with the values of the build arguments.
+func (o *startOutput) hide(secret string) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+
+	o.secret = secret
+}
+
+// hiddenError is err with the flag of the lab hidden in its text: the error of a
+// failed build quotes the Dockerfile with the values of its build arguments.
+type hiddenError struct {
+	err    error
+	secret string
+}
+
+func (e hiddenError) Error() string {
+	return strings.ReplaceAll(e.err.Error(), e.secret, hiddenFlag)
+}
+
+func (e hiddenError) Unwrap() error { return e.err }
 
 // setStep names the step that runs now, for example "building images".
 func (o *startOutput) setStep(step string) {

@@ -27,7 +27,7 @@ import (
 // the commands of one lab take an argument, its ID, and no command takes two.
 func TestCommandsRejectPositionalArgs(t *testing.T) {
 	root := New(app.NewApp(nil, app.DefaultConfig())).rootCmd
-	takeID := []string{"vt start", "vt stop", "vt inspect", "vt logs"}
+	takeID := []string{"vt start", "vt stop", "vt inspect", "vt logs", "vt submit"}
 
 	var walk func(cmd *cobra.Command)
 	walk = func(cmd *cobra.Command) {
@@ -41,7 +41,7 @@ func TestCommandsRejectPositionalArgs(t *testing.T) {
 	}
 	walk(root)
 
-	assert.Len(t, root.Commands(), 9)
+	assert.Len(t, root.Commands(), 10)
 
 	// A parent command must also fail on a mistyped subcommand.
 	for _, args := range [][]string{{"playbook", "rnu"}, {"template", "updaet"}, {"list", "xss"}} {
@@ -84,7 +84,7 @@ func TestCommandsRejectEmptyID(t *testing.T) {
 	root.SetOut(io.Discard)
 	root.SetErr(io.Discard)
 
-	for _, command := range [][]string{{"start"}, {"stop"}, {"inspect"}, {"logs"}, {"playbook", "run"}, {"playbook", "stop"}} {
+	for _, command := range [][]string{{"start"}, {"stop"}, {"inspect"}, {"logs"}, {"submit", "--value", "x"}, {"playbook", "run"}, {"playbook", "stop"}} {
 		for _, id := range []string{"", " "} {
 			root.SetArgs(append(command, "--id", id))
 			assert.ErrorContains(t, root.Execute(), "--id is empty", "%v %q", command, id)

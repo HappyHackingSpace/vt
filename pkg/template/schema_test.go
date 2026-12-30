@@ -32,10 +32,11 @@ func TestSchemaRequiresWhatValidateRequires(t *testing.T) {
 	assert.ElementsMatch(t, []string{"name", "author", "targets", "type", "tags"}, schema.Defs["Info"].Required)
 	assert.Equal(t, []string{"path"}, schema.Defs["ProviderConfig"].Required)
 	assert.Equal(t, []string{"id", "name", "auth_required"}, schema.Defs["Vulnerability"].Required)
+	assert.Equal(t, []string{"location"}, schema.Defs["Flag"].Required)
 	assert.Equal(t, templateIDRegex.String(), schema.Properties["id"].Pattern)
 	assert.Equal(t, providerPathPattern, schema.Defs["ProviderConfig"].Properties["path"].Pattern)
 	assert.Contains(t, schema.Properties, "post-install", "field names come from the yaml tags")
-	assert.Len(t, schema.Properties, 7, "Template.Dir is not a field of the file")
+	assert.Len(t, schema.Properties, 8, "Template.Dir is not a field of the file")
 	assert.Nil(t, schema.AdditionalProperties, "unknown fields are accepted, as the loader accepts them")
 
 	// Each required field is one that Validate rejects when it is missing.
@@ -54,6 +55,7 @@ func TestSchemaRequiresWhatValidateRequires(t *testing.T) {
 		"targets":   func(t *Template) { t.Info.Targets = nil },
 		"type":      func(t *Template) { t.Info.Type = "" },
 		"tags":      func(t *Template) { t.Info.Tags = nil },
+		"location":  func(t *Template) { t.Flag = &Flag{} },
 	} {
 		template := valid
 		broken(&template)
