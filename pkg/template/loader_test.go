@@ -92,19 +92,6 @@ func TestLoadTemplatesFromCategorySkipsHiddenDirs(t *testing.T) {
 	assert.NotContains(t, templates, "vt-hidden-template")
 }
 
-func TestLoadTemplatesFromCategoryMaxDepth(t *testing.T) {
-	tempDir := t.TempDir()
-
-	currentPath := tempDir
-	for i := 0; i <= maxScanDepth+1; i++ {
-		currentPath = filepath.Join(currentPath, fmt.Sprintf("level%d", i))
-		assert.NoError(t, os.MkdirAll(currentPath, 0750))
-	}
-
-	_, err := loadTemplatesFromCategory(tempDir, "test-category")
-	assert.ErrorContains(t, err, "maximum directory depth")
-}
-
 // TestLoadRepo_SkipsInvalidEntries checks that one bad template or playbook
 // does not hide the valid ones.
 func TestLoadRepo_SkipsInvalidEntries(t *testing.T) {
@@ -128,6 +115,73 @@ func TestLoadRepo_SkipsInvalidEntries(t *testing.T) {
 	assert.Contains(t, templates, "vt-good")
 	assert.Len(t, pbs, 1)
 	assert.Contains(t, pbs, "vt-pb-1")
+}
+
+// TestLoadRepo_SkipsDirectoryItCannotScan checks that one directory that is too
+// deep or that vt cannot read does not hide the templates next to it. The
+// warning names the directory, so that the user can find it.
+func TestLoadRepo_SkipsDirectoryItCannotScan(t *testing.T) {
+	// lock takes the read permission of dir away. Windows has no such mode, and
+	// root reads every directory.
+	lock := func(t *testing.T, dir string) {
+		t.Helper()
+		if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+			t.Skip("this user can read every directory")
+		}
+		require.NoError(t, os.MkdirAll(dir, 0o750))
+		require.NoError(t, os.Chmod(dir, 0))
+		// The test must be able to remove its directory.
+		t.Cleanup(func() { assert.NoError(t, os.Chmod(dir, 0o700)) }) // #nosec G302 -- a directory needs the x bit
+	}
+
+	// Each case breaks the repository and returns the name of the directory
+	// that the scan must skip. In labs that directory sorts before vt-good, so
+	// the scan meets it first.
+	for name, breakRepo := range map[string]func(t *testing.T, repo string) string{
+		"too deep": func(t *testing.T, repo string) string {
+			path := filepath.Join(repo, "labs", "deep")
+			for i := range maxScanDepth - 1 {
+				path = filepath.Join(path, fmt.Sprintf("level%d", i))
+			}
+			// One level below the limit: the limit still holds.
+			createTestTemplate(t, path, "vt-below-the-limit")
+			return "vt-below-the-limit"
+		},
+		"unreadable directory": func(t *testing.T, repo string) string {
+			lock(t, filepath.Join(repo, "labs", "locked"))
+			return "locked"
+		},
+		"unreadable category": func(t *testing.T, repo string) string {
+			lock(t, filepath.Join(repo, "cves"))
+			return "cves"
+		},
+		"unreadable playbooks": func(t *testing.T, repo string) string {
+			lock(t, filepath.Join(repo, playbooksDirName))
+			return playbooksDirName
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var logs bytes.Buffer
+			old := log.Logger
+			t.Cleanup(func() { log.Logger = old })
+			log.Logger = zerolog.New(&logs)
+
+			repo := t.TempDir()
+			labs := filepath.Join(repo, "labs")
+			createTestTemplate(t, labs, "vt-good")
+			require.NoError(t, os.WriteFile(filepath.Join(labs, "vt-good", "docker-compose.yaml"), nil, 0o600))
+			skipped := breakRepo(t, repo)
+
+			templates, _, err := LoadRepo(t.Context(), repo)
+			assert.NoError(t, err)
+			assert.Equal(t, []string{"vt-good"}, slices.Sorted(maps.Keys(templates)))
+			assert.Contains(t, logs.String(), "skipping directory")
+			assert.Contains(t, logs.String(), skipped)
+
+			_, _, err = GetDockerComposePath("vt-good", repo)
+			assert.NoError(t, err, "start must find the template that the list shows")
+		})
+	}
 }
 
 // TestLoadRepo_DuplicateIDKeepsFirst checks that a duplicate ID resolves to the

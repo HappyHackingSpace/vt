@@ -16,7 +16,8 @@ import (
 // TemplateRemoteRepository is the remote URL for the templates repository.
 const TemplateRemoteRepository string = "https://github.com/HappyHackingSpace/vt-templates"
 
-// maxScanDepth limits recursive directory scanning to prevent infinite loops from circular symlinks.
+// maxScanDepth is how many directories below a category a template can be. A
+// directory that is deeper is skipped.
 const maxScanDepth = 10
 
 // DockerComposeProvider is the name of the Docker Compose provider, also in the
@@ -29,7 +30,8 @@ var errNoPath = errors.New("the path of the templates is unknown: cannot find th
 // single directory scan. Clones the repo first if it doesn't exist locally.
 //
 // An invalid template or playbook is logged as a warning and left out, so that
-// it does not block the others. When two share an ID, the first one found is kept.
+// it does not block the others. So is a directory that cannot be read or that is
+// deeper than maxScanDepth. When two share an ID, the first one found is kept.
 // A repository with no valid template and no valid playbook is an error.
 func LoadRepo(ctx context.Context, repoPath string) (map[string]Template, map[string]Playbook, error) {
 	if repoPath == "" {
@@ -60,7 +62,8 @@ func LoadRepo(ctx context.Context, repoPath string) (map[string]Template, map[st
 		if entry.Name() == playbooksDirName {
 			pbs, err := loadPlaybooksFromDir(entryPath)
 			if err != nil {
-				return nil, nil, err
+				log.Warn().Err(err).Msgf("skipping directory %q", entryPath)
+				continue
 			}
 			for id, pb := range pbs {
 				playbooks[id] = pb
@@ -159,13 +162,17 @@ func (t Template) DockerComposePath() (composePath string, workingDir string, er
 	return composePath, filepath.Dir(composePath), nil
 }
 
-// loadTemplatesFromCategory loads all templates within a single category directory.
+// loadTemplatesFromCategory loads all templates within a single category
+// directory. It warns about a directory that it cannot scan and goes on with
+// the next one.
 func loadTemplatesFromCategory(categoryPath, categoryName string) (map[string]Template, error) {
 	templates := make(map[string]Template)
 
 	err := filepath.WalkDir(categoryPath, func(path string, d os.DirEntry, err error) error {
 		if err != nil {
-			return err
+			// WalkDir could not read path. It goes on with what comes after it.
+			log.Warn().Err(err).Msgf("skipping directory %q", path)
+			return nil
 		}
 
 		if path == categoryPath {
@@ -189,7 +196,8 @@ func loadTemplatesFromCategory(categoryPath, categoryName string) (map[string]Te
 			return fmt.Errorf("failed to get relative path: %w", err)
 		}
 		if strings.Count(relPath, string(filepath.Separator))+1 > maxScanDepth {
-			return fmt.Errorf("maximum directory depth (%d) exceeded at %s", maxScanDepth, path)
+			log.Warn().Msgf("skipping directory %q: it is more than %d directories below %s", path, maxScanDepth, categoryName)
+			return filepath.SkipDir
 		}
 
 		if isTemplateDirectory(path) {
@@ -218,12 +226,14 @@ func loadTemplatesFromCategory(categoryPath, categoryName string) (map[string]Te
 	return templates, nil
 }
 
-// findTemplateInCategory recursively searches for a template directory within a category.
+// findTemplateInCategory recursively searches for a template directory within a
+// category. It skips the directories that loadTemplatesFromCategory skips, so
+// that both find the same templates. Only that one warns about them.
 func findTemplateInCategory(categoryPath, templateID string) (string, error) {
 	var foundPath string
 	err := filepath.WalkDir(categoryPath, func(path string, d os.DirEntry, err error) error {
 		if err != nil {
-			return err
+			return nil
 		}
 
 		if path != categoryPath {
@@ -232,7 +242,7 @@ func findTemplateInCategory(categoryPath, templateID string) (string, error) {
 				return fmt.Errorf("failed to get relative path: %w", err)
 			}
 			if strings.Count(relPath, string(filepath.Separator))+1 > maxScanDepth {
-				return fmt.Errorf("maximum directory depth (%d) exceeded at %s", maxScanDepth, path)
+				return filepath.SkipDir
 			}
 		}
 
