@@ -285,9 +285,35 @@ func TestPaintStatus(t *testing.T) {
 	}, paintStatus(style, fields()))
 }
 
-func TestNoPlaybooks(t *testing.T) {
-	out := captureStdout(t, func() { printPlaybooks(nil) })
-	assert.Equal(t, "No playbooks found\n", out)
+// TestEmptyListKeepsStdoutEmpty checks that a list without a row writes nothing
+// to stdout, so that "vt list --filter x | wc -l" counts no template. The
+// message for the reader goes to stderr.
+func TestEmptyListKeepsStdoutEmpty(t *testing.T) {
+	// A templates repository with one template and no playbook.
+	repo := t.TempDir()
+	dir := filepath.Join(repo, "labs", "vt-a")
+	require.NoError(t, os.MkdirAll(dir, 0o750))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "index.yaml"), []byte(`id: vt-a
+info: {name: A, author: a, type: Lab, targets: [t], tags: [t]}
+providers: {docker-compose: {path: docker-compose.yaml}}
+`), 0o600))
+
+	for args, want := range map[string]string{
+		"list --filter no-such-lab":            "No templates found",
+		"template --list --filter no-such-lab": "No templates found",
+		"playbook list":                        "No playbooks found",
+	} {
+		t.Run(args, func(t *testing.T) {
+			root := newRootAt(repo, &fakeProvider{})
+			root.SetArgs(strings.Fields(args))
+			var stdout string
+			stderr := capture(t, &os.Stderr, func() {
+				stdout = captureStdout(t, func() { require.NoError(t, root.Execute()) })
+			})
+			assert.Empty(t, stdout)
+			assert.Contains(t, stderr, want)
+		})
+	}
 }
 
 // TestRunningPageCountsAddresses checks that a lab with several ports says so.

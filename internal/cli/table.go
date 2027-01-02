@@ -16,10 +16,11 @@ import (
 // nameWidth is the longest template name that the table shows in full.
 const nameWidth = 48
 
-// printTemplates prints templates as a table.
+// printTemplates prints templates as a table. Without a template it writes
+// nothing to stdout: the message is not a template, so it goes to stderr.
 func printTemplates(templates []tmpl.Template) {
 	if len(templates) == 0 {
-		fmt.Println("No templates found")
+		fmt.Fprintln(os.Stderr, "No templates found")
 		return
 	}
 
@@ -39,10 +40,11 @@ func printTemplates(templates []tmpl.Template) {
 	fmt.Fprintf(os.Stderr, "%d templates\n", len(templates))
 }
 
-// printPlaybooks prints playbooks as a table, sorted by ID.
+// printPlaybooks prints playbooks as a table, sorted by ID. Without a playbook
+// it writes nothing to stdout, like printTemplates.
 func printPlaybooks(playbooks map[string]tmpl.Playbook) {
 	if len(playbooks) == 0 {
-		fmt.Println("No playbooks found")
+		fmt.Fprintln(os.Stderr, "No playbooks found")
 		return
 	}
 
